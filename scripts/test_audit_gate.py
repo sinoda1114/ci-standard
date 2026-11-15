@@ -489,6 +489,14 @@ class PnpmConfigTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertNotIn('Traceback', out)
 
+    def test_最上位がオブジェクトでない_package_json_は落とす(self):
+        # Python 3.14 の json は 100000 段の入れ子でも RecursionError を出さず、配列として読めてしまう。
+        # 入れ子の深さに頼らず、最上位がオブジェクトでなければ検査できないとして落とす
+        for body in ('[]', '"x"', 'null', '[' * 100000 + ']' * 100000):
+            rc, out = self.check({'package.json': body})
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn('Traceback', out)
+
     def test_pnpm_workspace_yaml_のスカラーでないキーは落とす(self):
         # 配列のキー（? [ignoreGhsas]）を文字列にするパーサーでは除外設定になりうる。pnpm の設定として正しくないので落とす
         rc, out = self.check({'pnpm-workspace.yaml': 'auditConfig:\n  ? [ignoreGhsas]\n  : [GHSA-vfj7-8cjw-p6xm]\n'})
