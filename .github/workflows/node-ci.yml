@@ -172,6 +172,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           cache: ${{ needs.detect.outputs.pm-cache }}
+          package-manager-cache: false
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         if: needs.detect.outputs.has-node == 'true'
@@ -727,6 +728,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           cache: ${{ needs.detect.outputs.pm-cache }}
+          package-manager-cache: false
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
