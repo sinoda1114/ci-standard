@@ -53,6 +53,7 @@ jobs:
       has-node: ${{ steps.checks.outputs.has-node }}
       has-e2e: ${{ steps.checks.outputs.has-e2e }}
       pm: ${{ steps.checks.outputs.pm }}
+      pm-cache: ${{ steps.checks.outputs.pm-cache }}
       fallow-strict: ${{ steps.checks.outputs.fallow-strict }}
       has-react: ${{ steps.checks.outputs.has-react }}
     steps:
@@ -66,13 +67,21 @@ jobs:
             echo "has-node=false" >> "$GITHUB_OUTPUT"
             echo "::notice::package.json が無いため Node ステップをスキップ（テンプレ/初期リポジトリ）"
           fi
-          # パッケージマネージャは lockfile で判定（setup-node の cache 指定にも使う）
+          # パッケージマネージャは lockfile で判定。pm-cache は setup-node の cache 指定専用で、
+          # lockfile 無しリポジトリでは空にする（cache: npm が lockfile 不在でエラーになるため）
           if [ -f pnpm-lock.yaml ]; then
             echo "pm=pnpm" >> "$GITHUB_OUTPUT"
+            echo "pm-cache=pnpm" >> "$GITHUB_OUTPUT"
           elif [ -f yarn.lock ]; then
             echo "pm=yarn" >> "$GITHUB_OUTPUT"
+            echo "pm-cache=yarn" >> "$GITHUB_OUTPUT"
           else
             echo "pm=npm" >> "$GITHUB_OUTPUT"
+            if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+              echo "pm-cache=npm" >> "$GITHUB_OUTPUT"
+            else
+              echo "pm-cache=" >> "$GITHUB_OUTPUT"
+            fi
           fi
           # React 系リポジトリのみ React Doctor を走らせる（依存に react があるかで判定）
           if [ -f package.json ] && node -e "const p=require('./package.json');process.exit((p.dependencies?.react||p.devDependencies?.react)?0:1)" 2>/dev/null; then
@@ -162,7 +171,7 @@ jobs:
         if: needs.detect.outputs.has-node == 'true'
         with:
           node-version: ${{ inputs.node-version }}
-          cache: ${{ needs.detect.outputs.pm }}
+          cache: ${{ needs.detect.outputs.pm-cache }}
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         if: needs.detect.outputs.has-node == 'true'
@@ -717,7 +726,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: ${{ needs.detect.outputs.pm }}
+          cache: ${{ needs.detect.outputs.pm-cache }}
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
