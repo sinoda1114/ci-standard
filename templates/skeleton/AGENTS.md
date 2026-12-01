@@ -13,6 +13,7 @@ Claude Code / Codex / Cursor 共通の入口です。運用ルールの詳細は
 - CI がある場合は緑になってからマージする。デプロイがある場合は git 駆動（既定ブランチへのマージ = 本番）で、手動デプロイしない。
 - タスクと PR の状態は GitHub（Issue / Project / `gh pr view`）を正とし、記憶で語らない。
 - テスト先行（TDD）。検証は AI 自身が実行して PASS / FAIL を示す。
+- Vitest を使う場合、作業中の確認は影響を受けるテストだけに絞ってよい: `vitest run --changed`（未コミットの変更）/ `vitest run --changed origin/HEAD`（既定ブランチとの差分）。Vitest 5.1 以上なら `vitest run --since-last-run`（前回実行以降の変更と前回の失敗。実験的機能。4.x 以下では `Unknown option` で止まる）も使える。push 前・CI では絞らず全件を流す。
 - lockfile をコミットし、依存は lockfile どおりに入れる（`npm ci` / `pnpm install --frozen-lockfile` / `uv sync --frozen` 等）。秘密情報をログ・出力・コミットに出さない。
 
 ## このプロジェクト固有の値（TODO: 埋める）
