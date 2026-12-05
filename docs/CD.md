@@ -24,6 +24,9 @@ CIの後段。「main にマージされたら、人間の記憶に頼らず本�
 4. 本番URLを ci-standard の `monitor-urls.txt` に追加する
 5. `package.json` の `deploy` スクリプトが非対話で完結することを確認
    （wrangler は CLOUDFLARE_API_TOKEN があれば login 不要）
+6. （推奨）`deploy.yml` で `with:` に `build-script: build` と `build-output: <成果物のディレクトリ>` を渡し、
+   `deploy` スクリプトは `wrangler deploy` だけにする。ビルドはシークレットのない別ジョブで走り、
+   デプロイのジョブは静的な成果物だけを受け取るので、ビルド時に動く依存コードからトークンに届かない
 
 Vercel 系は同じ構造の deploy-vercel.yml を必要になった時点で追加する
 （shinoda-dev-lp が第一候補。Vercel は git 連携でも代替可能なので、その選択も含めて判断）。

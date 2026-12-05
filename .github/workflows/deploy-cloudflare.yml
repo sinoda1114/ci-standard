@@ -4,6 +4,14 @@
 # （例: "deploy": "npm run build && wrangler pages deploy dist"）。
 # wrangler は CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 環境変数で非対話認証される。
 #
+# 推奨: `build-script`（ビルド用の npm script 名、例: build）と `build-output`（成果物の
+# ディレクトリ、例: out）を渡し、`deploy` スクリプトは `wrangler deploy` だけにする。
+# ビルドはシークレットを持たない別ジョブで走り、デプロイのジョブは新しいランナーで
+# lockfile から依存を入れ直し、静的な成果物だけを受け取って配信する。ビルド時に動く依存
+# （フレームワークの設定・PostCSS など）が侵害されても、トークンにも、デプロイで動く
+# wrangler にも届かない。
+# 未指定なら従来どおり `npm run deploy` の中でビルドする（トークンがビルドから見える）。
+#
 # 必要シークレット（呼び出し側リポジトリに登録）:
 #   CLOUDFLARE_API_TOKEN … ダッシュボード → My Profile → API Tokens で作成
 #                          （テンプレート「Cloudflare Pages:Edit」等、最小権限で）
@@ -21,6 +29,16 @@ on:
         type: string
         required: false
         default: "20"
+      build-script:
+        description: "シークレットなしの別ジョブで実行するビルド用 npm script 名（例: build）。空なら別ジョブを使わない"
+        type: string
+        required: false
+        default: ""
+      build-output:
+        description: "build-script が作る成果物のディレクトリ（例: out）。build-script を使うときは必須"
+        type: string
+        required: false
+        default: ""
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: true
@@ -31,7 +49,53 @@ permissions:
   contents: read
 
 jobs:
+  # シークレットを一切参照しないビルド専用ジョブ（build-script 指定時のみ）
+  build:
+    if: inputs.build-script != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: CI用環境変数を読み込み (.github/ci.env)
+        run: |
+          if [ -f .github/ci.env ]; then
+            grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
+          fi
+
+      - name: build-output を確認
+        env:
+          BUILD_OUTPUT: ${{ inputs.build-output }}
+        run: |
+          case "$BUILD_OUTPUT" in
+            ""|/*|*..*) echo "::error::build-output にはリポジトリ内の相対パスを指定してください（例: out）"; exit 1 ;;
+          esac
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (シークレットなし)
+        env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
+        run: npm run "$BUILD_SCRIPT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: deploy-build-output
+          path: ${{ inputs.build-output }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
   deploy:
+    needs: build
+    # build を使わない（build-script 未指定で skipped）場合も走らせ、build が失敗したら止める
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -50,6 +114,13 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # ビルドジョブの静的な成果物だけを受け取る（このジョブではビルドしない）
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.build-script != ''
+        with:
+          name: deploy-build-output
+          path: ${{ inputs.build-output }}
 
       - name: Deploy
         env:
