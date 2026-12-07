@@ -28,7 +28,12 @@ CIの後段。「main にマージされたら、人間の記憶に頼らず本�
    `deploy` スクリプトからビルドを外す（Workers: `wrangler deploy`、Pages: `wrangler pages deploy <成果物のディレクトリ>`）。
    ビルドはシークレットのない別ジョブで走り、デプロイのジョブは依存をインストールスクリプトなしで入れ直して
    成果物だけを受け取るので、ビルド時に動く依存コードからトークンに届かない。
-   成果物のディレクトリは英数字・`_`・`-` の専用ディレクトリ（例: `out`、`dist`）に限る。成果物に `_worker.js` があると止まる
+   分離モードは静的配信（Pages の静的サイト、Workers の assets）専用で、deploy ジョブが次を確かめて外れたら止める:
+   - 成果物のディレクトリは英数字・`_`・`-` の専用ディレクトリ（例: `out`、`dist`）で、Git の追跡ファイルと重ならない
+   - 成果物に `_worker.js` が無く、wrangler 設定の `main` が成果物の中を指していない
+   - wrangler 設定に `[build]`（カスタムビルド）が無く、`deploy` スクリプトがビルド用 script を呼んでいない
+   Cloudflare Vite プラグインのように生成した wrangler 設定でデプロイする構成は対象外（従来モードを使う）。
+   deploy ジョブが失敗して翌日以降に再実行するときは「Re-run all jobs」を使う（成果物の保持は 3 日）
 
 Vercel 系は同じ構造の deploy-vercel.yml を必要になった時点で追加する
 （shinoda-dev-lp が第一候補。Vercel は git 連携でも代替可能なので、その選択も含めて判断）。

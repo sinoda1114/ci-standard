@@ -12,8 +12,14 @@
 #   artifact を一時ディレクトリに受け取って build-output だけを置き換え、`npm run deploy`
 #   （pre/post フックは実行しない）でトークンを使う
 # ビルド時に動く依存（フレームワークの設定・PostCSS など）が侵害されても、成果物として
-# 渡せるのは build-output の中身だけになる。Pages Functions のサーバー側コード（_worker.js）は
-# 成果物に含めると拒否する。
+# 渡せるのは build-output の中の静的ファイルだけになる。
+# 分離モードは静的配信（Pages の静的サイト、Workers の assets）専用。deploy ジョブで次を確かめ、外れたら止める:
+#   - 成果物に _worker.js が無い / wrangler 設定の main が build-output の中を指していない
+#   - wrangler 設定に [build]（カスタムビルド）が無い / deploy スクリプトが build-script を呼んでいない
+#   - build-output が Git の追跡ファイルと重ならず、途中にシンボリックリンクが無い
+# Cloudflare Vite プラグインのように生成した wrangler 設定（.wrangler/deploy/config.json）で
+# デプロイする構成は対象外（従来モードを使う）。
+# deploy ジョブが失敗した翌日以降に再実行するときは「Re-run all jobs」を使う（成果物は 3 日で消える）。
 # 未指定なら従来どおり `npm run deploy` の中でビルドする（トークンがビルドから見える）。
 #
 # 必要シークレット（呼び出し側リポジトリに登録）:
@@ -69,6 +75,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
@@ -115,7 +122,7 @@ jobs:
           path: ${{ inputs.build-output }}
           if-no-files-found: error
           include-hidden-files: true
-          retention-days: 1
+          retention-days: 3
 
   deploy:
     needs: build
@@ -128,10 +135,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # 分離モードではキャッシュを使わない（信頼しないジョブが保存したキャッシュを、トークンのあるジョブに戻さない）
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ inputs.build-script == '' && 'npm' || '' }}
+          package-manager-cache: ${{ inputs.build-script == '' }}
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
@@ -159,6 +168,43 @@ jobs:
               echo "::error::build-output にソースや依存のディレクトリ（${BUILD_OUTPUT%%/*}）は指定できません"; exit 1 ;;
           esac
 
+      # 分離モードの前提（静的配信だけ・トークンのあるジョブでビルドしない）を確かめる
+      - name: 分離モードの前提を確認
+        if: inputs.build-script != ''
+        env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
+          BUILD_OUTPUT: ${{ inputs.build-output }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          # build-output は成果物専用であること（追跡ファイルと重ならない・途中にシンボリックリンクが無い）
+          if [ -n "$(git ls-files -- "$BUILD_OUTPUT")" ]; then
+            fail "build-output（$BUILD_OUTPUT）に Git の追跡ファイルがあります。成果物専用のディレクトリを指定してください"
+          fi
+          p=""
+          IFS=/ read -ra parts <<< "$BUILD_OUTPUT"
+          for part in "${parts[@]}"; do
+            p="${p:+$p/}$part"
+            [ -L "$p" ] && fail "build-output の途中（$p）がシンボリックリンクです"
+          done
+          # deploy スクリプトがビルドを呼んでいない（呼ぶとトークンのあるジョブでビルドが動く）
+          deploy_script="$(node -p 'require("./package.json").scripts?.deploy ?? ""')"
+          [ -z "$deploy_script" ] && fail "package.json に deploy スクリプトがありません"
+          if printf '%s' "$deploy_script" | grep -Eq "(^|[^A-Za-z0-9_:-])run(-script)?[[:space:]]+${BUILD_SCRIPT}([^A-Za-z0-9_:-]|$)"; then
+            fail "deploy スクリプト（$deploy_script）が $BUILD_SCRIPT を呼んでいます。分離モードでは deploy からビルドを外してください"
+          fi
+          # wrangler 設定: カスタムビルドが無く、main（サーバー側コード）が成果物から来ない
+          for f in wrangler.toml wrangler.json wrangler.jsonc; do
+            [ -f "$f" ] || continue
+            if grep -Eq '^[[:space:]]*\[build\]|"build"[[:space:]]*:' "$f"; then
+              fail "$f にカスタムビルド（build）があります。wrangler deploy がトークンのあるジョブでビルドするため、分離モードでは使えません"
+            fi
+            main="$(grep -Eo '^[[:space:]]*main[[:space:]]*=[[:space:]]*"[^"]*"|"main"[[:space:]]*:[[:space:]]*"[^"]*"' "$f" | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+            main="${main#./}"
+            case "$main" in
+              "$BUILD_OUTPUT"|"$BUILD_OUTPUT"/*) fail "$f の main（$main）が build-output の中です。サーバー側コードを成果物から配信しないでください" ;;
+            esac
+          done
+
       # 分離モードでは依存のインストールスクリプトを動かさない（デプロイで動く wrangler を書き換えさせない）
       - name: Install dependencies
         env:
@@ -184,9 +230,11 @@ jobs:
           BUILD_OUTPUT: ${{ inputs.build-output }}
           DOWNLOADED: ${{ runner.temp }}/deploy-build-output
         run: |
-          # Pages は成果物の _worker.js をサーバー側コードとして配信するため、静的成果物としては受け付けない
-          if [ -e "$DOWNLOADED/_worker.js" ]; then
-            echo "::error::成果物に _worker.js があります。分離モードでは静的な成果物だけを配信します"; exit 1
+          # Pages は _worker.js をサーバー側コードとして配信するため、成果物のどこにあっても受け付けない
+          # （wrangler pages deploy で build-output のサブディレクトリを配信する構成も含む）
+          found="$(find "$DOWNLOADED" -name _worker.js -print -quit)"
+          if [ -n "$found" ]; then
+            echo "::error::成果物に _worker.js があります（${found#"$DOWNLOADED"/}）。分離モードでは静的な成果物だけを配信します"; exit 1
           fi
           rm -rf -- "$BUILD_OUTPUT"
           mkdir -p -- "$(dirname -- "$BUILD_OUTPUT")"
