@@ -4,12 +4,16 @@
 # （例: "deploy": "npm run build && wrangler pages deploy dist"）。
 # wrangler は CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 環境変数で非対話認証される。
 #
-# 推奨: `build-script`（ビルド用の npm script 名、例: build）と `build-output`（成果物の
-# ディレクトリ、例: out）を渡し、`deploy` スクリプトは `wrangler deploy` だけにする。
-# ビルドはシークレットを持たない別ジョブで走り、デプロイのジョブは新しいランナーで
-# lockfile から依存を入れ直し、静的な成果物だけを受け取って配信する。ビルド時に動く依存
-# （フレームワークの設定・PostCSS など）が侵害されても、トークンにも、デプロイで動く
-# wrangler にも届かない。
+# 推奨（分離モード）: `build-script`（ビルド用の npm script 名、例: build）と `build-output`
+# （成果物のディレクトリ、例: out / dist）を渡し、`deploy` スクリプトからビルドを外す
+# （Workers: `wrangler deploy`、Pages: `wrangler pages deploy <build-output>`）。
+# - build ジョブ: シークレットを参照せず、checkout の認証情報も残さずにビルドし、成果物を artifact に上げる
+# - deploy ジョブ: 新しいランナーで lockfile から依存を `npm ci --ignore-scripts` で入れ直し、
+#   artifact を一時ディレクトリに受け取って build-output だけを置き換え、`npm run deploy`
+#   （pre/post フックは実行しない）でトークンを使う
+# ビルド時に動く依存（フレームワークの設定・PostCSS など）が侵害されても、成果物として
+# 渡せるのは build-output の中身だけになる。Pages Functions のサーバー側コード（_worker.js）は
+# 成果物に含めると拒否する。
 # 未指定なら従来どおり `npm run deploy` の中でビルドする（トークンがビルドから見える）。
 #
 # 必要シークレット（呼び出し側リポジトリに登録）:
@@ -30,12 +34,12 @@ on:
         required: false
         default: "20"
       build-script:
-        description: "シークレットなしの別ジョブで実行するビルド用 npm script 名（例: build）。空なら別ジョブを使わない"
+        description: "シークレットなしの別ジョブで実行するビルド用 npm script 名（例: build）。空なら分離しない"
         type: string
         required: false
         default: ""
       build-output:
-        description: "build-script が作る成果物のディレクトリ（例: out）。build-script を使うときは必須"
+        description: "build-script が作る成果物のディレクトリ（例: out、dist）。build-script と一緒に指定する"
         type: string
         required: false
         default: ""
@@ -54,13 +58,17 @@ jobs:
     if: inputs.build-script != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      artifact-name: ${{ steps.name.outputs.artifact-name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # 信頼しないビルド時コードに GITHUB_TOKEN を残さない
 
+      # キャッシュは使わない（ビルド後の ~/.npm を deploy ジョブに復元させないため）
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
 
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
@@ -68,12 +76,24 @@ jobs:
             grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
           fi
 
-      - name: build-output を確認
+      - name: build-script / build-output を確認
         env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
           BUILD_OUTPUT: ${{ inputs.build-output }}
         run: |
-          case "$BUILD_OUTPUT" in
-            ""|/*|*..*) echo "::error::build-output にはリポジトリ内の相対パスを指定してください（例: out）"; exit 1 ;;
+          if [ -z "$BUILD_SCRIPT" ]; then
+            if [ -n "$BUILD_OUTPUT" ]; then
+              echo "::error::build-output は build-script と一緒に指定してください（片方だけでは分離されません）"; exit 1
+            fi
+            exit 0
+          fi
+          # 成果物で置き換えてよいのは、ソース・依存・設定と重ならない専用ディレクトリだけ
+          if [[ "$BUILD_OUTPUT" == *$'\n'* ]] || ! printf '%s' "$BUILD_OUTPUT" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_-]*(/[A-Za-z0-9_][A-Za-z0-9_-]*)*$'; then
+            echo "::error::build-output は英数字・_・- からなる相対ディレクトリにしてください（例: out、dist。. で始まる名前・..・グロブ不可）"; exit 1
+          fi
+          case "${BUILD_OUTPUT%%/*}" in
+            node_modules|src|app|pages|public|functions|scripts|lib)
+              echo "::error::build-output にソースや依存のディレクトリ（${BUILD_OUTPUT%%/*}）は指定できません"; exit 1 ;;
           esac
 
       - name: Install dependencies
@@ -84,9 +104,14 @@ jobs:
           BUILD_SCRIPT: ${{ inputs.build-script }}
         run: npm run "$BUILD_SCRIPT"
 
+      # 同じワークフロー実行で複数回呼ばれても衝突しない名前にする
+      - name: artifact の名前を決める
+        id: name
+        run: echo "artifact-name=deploy-build-output-${GITHUB_RUN_ATTEMPT}-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: deploy-build-output
+          name: ${{ steps.name.outputs.artifact-name }}
           path: ${{ inputs.build-output }}
           if-no-files-found: error
           include-hidden-files: true
@@ -100,6 +125,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -112,21 +139,70 @@ jobs:
             grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
           fi
 
-      - name: Install dependencies
-        run: npm ci
+      - name: build-script / build-output を確認
+        env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
+          BUILD_OUTPUT: ${{ inputs.build-output }}
+        run: |
+          if [ -z "$BUILD_SCRIPT" ]; then
+            if [ -n "$BUILD_OUTPUT" ]; then
+              echo "::error::build-output は build-script と一緒に指定してください（片方だけでは分離されません）"; exit 1
+            fi
+            exit 0
+          fi
+          # 成果物で置き換えてよいのは、ソース・依存・設定と重ならない専用ディレクトリだけ
+          if [[ "$BUILD_OUTPUT" == *$'\n'* ]] || ! printf '%s' "$BUILD_OUTPUT" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_-]*(/[A-Za-z0-9_][A-Za-z0-9_-]*)*$'; then
+            echo "::error::build-output は英数字・_・- からなる相対ディレクトリにしてください（例: out、dist。. で始まる名前・..・グロブ不可）"; exit 1
+          fi
+          case "${BUILD_OUTPUT%%/*}" in
+            node_modules|src|app|pages|public|functions|scripts|lib)
+              echo "::error::build-output にソースや依存のディレクトリ（${BUILD_OUTPUT%%/*}）は指定できません"; exit 1 ;;
+          esac
 
-      # ビルドジョブの静的な成果物だけを受け取る（このジョブではビルドしない）
+      # 分離モードでは依存のインストールスクリプトを動かさない（デプロイで動く wrangler を書き換えさせない）
+      - name: Install dependencies
+        env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
+        run: |
+          if [ -n "$BUILD_SCRIPT" ]; then
+            npm ci --ignore-scripts
+          else
+            npm ci
+          fi
+
+      # ビルドジョブの成果物は一時ディレクトリに受け取り、build-output だけを置き換える
+      # （ソースや依存のファイルを上書きさせない）
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.build-script != ''
         with:
-          name: deploy-build-output
-          path: ${{ inputs.build-output }}
+          name: ${{ needs.build.outputs.artifact-name }}
+          path: ${{ runner.temp }}/deploy-build-output
+
+      - name: 成果物を build-output に置く
+        if: inputs.build-script != ''
+        env:
+          BUILD_OUTPUT: ${{ inputs.build-output }}
+          DOWNLOADED: ${{ runner.temp }}/deploy-build-output
+        run: |
+          # Pages は成果物の _worker.js をサーバー側コードとして配信するため、静的成果物としては受け付けない
+          if [ -e "$DOWNLOADED/_worker.js" ]; then
+            echo "::error::成果物に _worker.js があります。分離モードでは静的な成果物だけを配信します"; exit 1
+          fi
+          rm -rf -- "$BUILD_OUTPUT"
+          mkdir -p -- "$(dirname -- "$BUILD_OUTPUT")"
+          mv -- "$DOWNLOADED" "$BUILD_OUTPUT"
 
       - name: Deploy
         env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm run deploy
+        run: |
+          if [ -n "$BUILD_SCRIPT" ]; then
+            npm run deploy --ignore-scripts # predeploy / postdeploy は実行しない
+          else
+            npm run deploy
+          fi
 
       - name: デプロイ結果の疎通確認（DEPLOY_HEALTHCHECK_URL があれば）
         run: |
