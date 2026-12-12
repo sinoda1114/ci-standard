@@ -505,7 +505,8 @@ class PnpmConfigTest(unittest.TestCase):
             self.assertNotIn('Traceback', out)
 
     def test_空の_pnpm_workspace_yaml_は通す(self):
-        for body in ('', '# comment only\n'):
+        # 明示的な文書開始だけ・null だけの文書は、PyYAML では null の ScalarNode になる。pnpm も設定なしとして扱う
+        for body in ('', '# comment only\n', '---\n', '---\n# c\n', '~\n', 'null\n', '--- null\n'):
             rc, out = self.check({'pnpm-workspace.yaml': body})
             self.assertEqual(rc, 0, out)
 
