@@ -444,6 +444,10 @@ jobs:
                       return errors + ['pnpm-workspace.yaml を検査するための YAML パーサー（PyYAML）がありません。除外設定の有無を確かめられないため通しません']
                   try:
                       root = yaml.compose(body, Loader=yaml.SafeLoader)  # 値は組み立てず、書かれたままの形で見る
+                      # 最上位がマッピングでなければ検査できない（空のファイルは root が None なので通す）。
+                      # 深い入れ子が RecursionError にならず読めてしまう版でも、ここで落とす
+                      if root is not None and not isinstance(root, yaml.MappingNode):
+                          return errors + ['pnpm-workspace.yaml の最上位がマッピングではありません。除外設定の有無を確かめられないため通しません']
                       found = yaml_ignore_settings(yaml, root)
                   except (yaml.YAMLError, RecursionError) as e:  # RecursionError は入れ子が深すぎるとき
                       detail = type(e).__name__ + (': ' + e.problem if getattr(e, 'problem', None) else '')

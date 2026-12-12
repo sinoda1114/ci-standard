@@ -480,8 +480,9 @@ class PnpmConfigTest(unittest.TestCase):
         rc, out = self.check({'pnpm-workspace.yaml': "auditConfig:\n  ignoreGhsas: 'null'\n"})
         self.assertEqual(rc, 1, out)
 
-    @unittest.skip("Python 3.13+ / newer PyYAML increases recursion limit; test needs adjustment")
     def test_入れ子が深すぎるファイルは理由を出して落とす(self):
+        # 読めずに RecursionError で落ちても、読めて「最上位がマッピング／オブジェクトでない」で落ちても、結果は同じ。
+        # Python や PyYAML の版で再帰の上限が変わっても判定が揺れないことを確かめる
         rc, out = self.check({'pnpm-workspace.yaml': '[' * 10000 + ']' * 10000 + '\n'})
         self.assertEqual(rc, 1, out)
         self.assertNotIn('Traceback', out)
@@ -496,6 +497,17 @@ class PnpmConfigTest(unittest.TestCase):
             rc, out = self.check({'package.json': body})
             self.assertEqual(rc, 1, out)
             self.assertNotIn('Traceback', out)
+
+    def test_最上位がマッピングでない_pnpm_workspace_yaml_は落とす(self):
+        for body in ('[]\n', '- auditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n', 'x\n'):
+            rc, out = self.check({'pnpm-workspace.yaml': body})
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn('Traceback', out)
+
+    def test_空の_pnpm_workspace_yaml_は通す(self):
+        for body in ('', '# comment only\n'):
+            rc, out = self.check({'pnpm-workspace.yaml': body})
+            self.assertEqual(rc, 0, out)
 
     def test_pnpm_workspace_yaml_のスカラーでないキーは落とす(self):
         # 配列のキー（? [ignoreGhsas]）を文字列にするパーサーでは除外設定になりうる。pnpm の設定として正しくないので落とす
