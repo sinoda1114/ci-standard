@@ -493,13 +493,25 @@ class PnpmConfigTest(unittest.TestCase):
     def test_最上位がオブジェクトでない_package_json_は落とす(self):
         # Python 3.14 の json は 100000 段の入れ子でも RecursionError を出さず、配列として読めてしまう。
         # 入れ子の深さに頼らず、最上位がオブジェクトでなければ検査できないとして落とす
-        for body in ('[]', '"x"', 'null', '[' * 100000 + ']' * 100000):
+        # 浅い入力は理由の文言まで確かめる（別の理由で落ちてもテストが通ってしまわないように）
+        for body in ('[]', '"x"', 'null'):
             rc, out = self.check({'package.json': body})
             self.assertEqual(rc, 1, out)
-            self.assertNotIn('Traceback', out)
+            self.assertIn('オブジェクトではありません', out)
+        rc, out = self.check({'package.json': '[' * 100000 + ']' * 100000})
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn('Traceback', out)
 
     def test_最上位がマッピングでない_pnpm_workspace_yaml_は落とす(self):
-        for body in ('[]\n', '- auditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n', 'x\n'):
+        for body in ('[]\n', '- auditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n', 'x\n', "'null'\n"):
+            rc, out = self.check({'pnpm-workspace.yaml': body})
+            self.assertEqual(rc, 1, out)
+            self.assertIn('マッピングではありません', out)
+
+    def test_null_の扱いを悪用した除外設定は落とす(self):
+        # !!null のタグをつけたマッピングは MappingNode として検査される。複数文書は compose が例外で落とす
+        for body in ('--- !!null\nauditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n',
+                     '---\n---\nauditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n'):
             rc, out = self.check({'pnpm-workspace.yaml': body})
             self.assertEqual(rc, 1, out)
             self.assertNotIn('Traceback', out)
