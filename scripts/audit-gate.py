@@ -167,7 +167,11 @@ def pnpm_config_errors(project_dir):
                 data = json.load(f)
         except (OSError, ValueError, RecursionError) as e:  # RecursionError は入れ子が深すぎるとき
             return [f'package.json を読めません（{type(e).__name__}）。除外設定の有無を確かめられないため通しません']
-        pnpm = data.get('pnpm') if isinstance(data, dict) else None
+        # 最上位がオブジェクトでなければ検査できない。Python 3.14 の json は深い入れ子でも RecursionError を
+        # 出さずに配列として読めるので、入れ子の深さで落ちることには頼らない
+        if not isinstance(data, dict):
+            return [f'package.json の最上位がオブジェクトではありません（{type(data).__name__}）。除外設定の有無を確かめられないため通しません']
+        pnpm = data.get('pnpm')
         if isinstance(pnpm, dict):
             errors += ['package.json の pnpm.' + name for name in ignore_settings(pnpm)]
     ws = os.path.join(project_dir, 'pnpm-workspace.yaml')
@@ -184,6 +188,11 @@ def pnpm_config_errors(project_dir):
             return errors + ['pnpm-workspace.yaml を検査するための YAML パーサー（PyYAML）がありません。除外設定の有無を確かめられないため通しません']
         try:
             root = yaml.compose(body, Loader=yaml.SafeLoader)  # 値は組み立てず、書かれたままの形で見る
+            # 最上位がマッピングでなければ検査できない。深い入れ子が RecursionError にならず読めてしまう版でも、ここで落とす。
+            # 空のファイル（root が None）と null だけの文書（--- だけ・~・null）は、pnpm と同じく設定なしとして通す
+            is_null_doc = isinstance(root, yaml.ScalarNode) and root.tag == 'tag:yaml.org,2002:null'
+            if root is not None and not is_null_doc and not isinstance(root, yaml.MappingNode):
+                return errors + ['pnpm-workspace.yaml の最上位がマッピングではありません。除外設定の有無を確かめられないため通しません']
             found = yaml_ignore_settings(yaml, root)
         except (yaml.YAMLError, RecursionError) as e:  # RecursionError は入れ子が深すぎるとき
             detail = type(e).__name__ + (': ' + e.problem if getattr(e, 'problem', None) else '')

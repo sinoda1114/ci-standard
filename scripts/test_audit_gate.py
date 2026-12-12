@@ -480,14 +480,47 @@ class PnpmConfigTest(unittest.TestCase):
         rc, out = self.check({'pnpm-workspace.yaml': "auditConfig:\n  ignoreGhsas: 'null'\n"})
         self.assertEqual(rc, 1, out)
 
-    @unittest.skip("Python 3.13+ / newer PyYAML increases recursion limit; test needs adjustment")
     def test_入れ子が深すぎるファイルは理由を出して落とす(self):
+        # 読めずに RecursionError で落ちても、読めて「最上位がマッピング／オブジェクトでない」で落ちても、結果は同じ。
+        # Python や PyYAML の版で再帰の上限が変わっても判定が揺れないことを確かめる
         rc, out = self.check({'pnpm-workspace.yaml': '[' * 10000 + ']' * 10000 + '\n'})
         self.assertEqual(rc, 1, out)
         self.assertNotIn('Traceback', out)
         rc, out = self.check({'package.json': '[' * 200000 + ']' * 200000})
         self.assertEqual(rc, 1, out)
         self.assertNotIn('Traceback', out)
+
+    def test_最上位がオブジェクトでない_package_json_は落とす(self):
+        # Python 3.14 の json は 100000 段の入れ子でも RecursionError を出さず、配列として読めてしまう。
+        # 入れ子の深さに頼らず、最上位がオブジェクトでなければ検査できないとして落とす
+        # 浅い入力は理由の文言まで確かめる（別の理由で落ちてもテストが通ってしまわないように）
+        for body in ('[]', '"x"', 'null'):
+            rc, out = self.check({'package.json': body})
+            self.assertEqual(rc, 1, out)
+            self.assertIn('オブジェクトではありません', out)
+        rc, out = self.check({'package.json': '[' * 100000 + ']' * 100000})
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn('Traceback', out)
+
+    def test_最上位がマッピングでない_pnpm_workspace_yaml_は落とす(self):
+        for body in ('[]\n', '- auditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n', 'x\n', "'null'\n"):
+            rc, out = self.check({'pnpm-workspace.yaml': body})
+            self.assertEqual(rc, 1, out)
+            self.assertIn('マッピングではありません', out)
+
+    def test_null_の扱いを悪用した除外設定は落とす(self):
+        # !!null のタグをつけたマッピングは MappingNode として検査される。複数文書は compose が例外で落とす
+        for body in ('--- !!null\nauditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n',
+                     '---\n---\nauditConfig: {ignoreGhsas: [GHSA-vfj7-8cjw-p6xm]}\n'):
+            rc, out = self.check({'pnpm-workspace.yaml': body})
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn('Traceback', out)
+
+    def test_空の_pnpm_workspace_yaml_は通す(self):
+        # 明示的な文書開始だけ・null だけの文書は、PyYAML では null の ScalarNode になる。pnpm も設定なしとして扱う
+        for body in ('', '# comment only\n', '---\n', '---\n# c\n', '~\n', 'null\n', '--- null\n'):
+            rc, out = self.check({'pnpm-workspace.yaml': body})
+            self.assertEqual(rc, 0, out)
 
     def test_pnpm_workspace_yaml_のスカラーでないキーは落とす(self):
         # 配列のキー（? [ignoreGhsas]）を文字列にするパーサーでは除外設定になりうる。pnpm の設定として正しくないので落とす
