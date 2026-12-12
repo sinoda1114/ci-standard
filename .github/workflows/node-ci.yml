@@ -691,9 +691,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Action の ref は Action のコードだけを選び、CLI は version 未指定だと最新版が入る。
+      # 2026-11-14 に CLI 3.43.0 と古い Action の組み合わせで全リポジトリの quality が落ちたため、
+      # Action と CLI を同じ版に固定する（更新するときは両方を同時に上げる）。
+      # uses の SHA はタグオブジェクトではなく、タグが指すコミットの SHA を書く
+      # （gh api repos/fallow-rs/fallow/git/tags/<タグオブジェクトの SHA> の .object.sha）。
       - name: Fallow (コード健全性)
-        uses: fallow-rs/fallow@8b83a29646e29fcecb4c5c533de08e3fcf9cfcb3 # v3.43.2
+        uses: fallow-rs/fallow@0300a5aee919a1627338fdffd55adc25b9c3e6b7 # v3.57.0
         with:
+          version: 3.57.0
           format: markdown
           fail-on-issues: ${{ needs.detect.outputs.fallow-strict }}
 
