@@ -18,7 +18,7 @@
 #   - fork からの PR は secrets が渡らず GITHUB_TOKEN も読み取り専用（コメント投稿不可）のため、ジョブを起動しない
 #   - 対象は Bot が起票した未解決スレッドだけ（人のレビュー・解決済みは triage.py が除外）
 #
-# 根拠・測定: ~/.claude/skills/ai-review/DESIGN-v2.md §10（PR #95/#102 でペアリング一致 98.6% / 96.6%）
+# 根拠・測定: PR #95/#102 でペアリング一致 98.6% / 96.6%（退役した /ai-review の設計書 DESIGN-v2.md §10 で測定。設計書は 2026-12-15 の退役で残っていない）
 # スクリプト実体: scripts/pr-triage/（正本は ~/.claude/skills/pr-triage/scripts/。変更時は両方を更新）
 
 name: PR triage (standard)
