@@ -212,7 +212,7 @@ class CallHttpTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", return_value=resp), mock.patch("time.sleep"):
             self.assertEqual(triage.call(self.ROUTE, "s", {}), (None, "response too large"))
         for (args, _) in resp.__enter__.return_value.read.call_args_list:
-            self.assertTrue(args and 0 < args[0] <= 2 * 1024 * 1024, args)
+            self.assertEqual(args, (triage.MAX_RESPONSE_BYTES + 1,))
 
     def test_error_body_read_is_bounded(self):
         fp = mock.Mock(); fp.read.return_value = b"x"
