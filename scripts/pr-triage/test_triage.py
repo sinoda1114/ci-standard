@@ -205,6 +205,15 @@ class CallHttpTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=self.http_error(stalled)):
             self.assertEqual(triage.call(self.ROUTE, "s", {}), (None, "HTTP 403"))
 
+    def test_oversized_success_body_is_an_error_not_a_crash(self):
+        huge = 50 * 1024 * 1024
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.side_effect = lambda n=-1: b" " * (huge if n is None or n < 0 else min(n, huge))
+        with mock.patch("urllib.request.urlopen", return_value=resp), mock.patch("time.sleep"):
+            self.assertEqual(triage.call(self.ROUTE, "s", {}), (None, "response too large"))
+        for (args, _) in resp.__enter__.return_value.read.call_args_list:
+            self.assertTrue(args and 0 < args[0] <= 2 * 1024 * 1024, args)
+
     def test_error_body_read_is_bounded(self):
         fp = mock.Mock(); fp.read.return_value = b"x"
         with mock.patch("urllib.request.urlopen", side_effect=urllib.error.HTTPError(self.ROUTE[1], 500, "E", {}, fp)):

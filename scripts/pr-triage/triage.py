@@ -23,6 +23,7 @@ from pathlib import Path
 ROUTES = [("TYPESAFE_API_KEY", "https://api.typesafe.ai/v1/systemone", "jev-latest"),
           ("AI_GATEWAY_API_KEY", "https://ai-gateway.vercel.sh/typesafe/v1/systemone", "typesafe-ai/jev")]
 TIMEOUT = 20
+MAX_RESPONSE_BYTES = 1024 * 1024
 # Cloudflare が urllib 既定の UA（Python-urllib/3.x）を error code 1010 で遮断する（2026-09-23 実測）。
 USER_AGENT = "pr-triage/1 (+https://github.com/sinoda1114/ci-standard)"
 
@@ -111,7 +112,10 @@ def call(route, state, questions):
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-                return json.loads(r.read().decode()).get("answers", {}), None
+                raw = r.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                return None, "response too large"
+            return json.loads(raw.decode()).get("answers", {}), None
         except urllib.error.HTTPError as e:
             if e.code in (429, 529) and attempt < 2:
                 time.sleep(2 ** attempt); continue
