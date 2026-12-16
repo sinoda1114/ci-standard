@@ -15,7 +15,7 @@ PR を自動でレビューする GitHub App の一覧と、それぞれが今�
 | **Socket Security** | ✅ 動いている | 依存が変わる PR にだけレポートを出す（同 24 件） |
 | **Amazon Q Developer** | ⚠️ 2027-01-30 にサポート終了 | 2026-11-18 から新規インストール不可。後継は入れない（下記） |
 | **Devin Review** | ⛔ 試用期間切れで停止中（使い続ける。2026-12-16 決定） | 状態表示は success だが説明が「Full review skipped: trial expired and no credits remaining」。2026-12-15 の PR まではレビューしていた |
-| **Cursor Bugbot** | 🚫 外す（2026-12-16 決定） | 2026-12-06 の PR を最後にチェック自体が付かない。GitHub アプリは Approval Agent / Security Agent と共通なので、アプリは残して Cursor の管理画面で Bugbot だけを止める |
+| **Cursor Bugbot** | ⏸️ 手動のみ（2026-12-16 設定） | 自動では動かない。PR に `bugbot run` か `@cursor review` とコメントしたときだけレビューする。労力レベルは「スマート」（危ない変更だけ高エフォート）。設定は https://cursor.com/automations/from-cursor/bugbot 。GitHub アプリは Approval Agent / Security Agent と共通なので外さない |
 | **Cursor Approval Agent / Security Agent** | ⛔ 停止中（設定ではなくプランの問題） | 状態表示は neutral で、説明が「Free trial usage limit reached. Please upgrade to Pro to continue.」。2026-12-06 の PR までは success |
 
 確かめた PR: village2017-bbs#14、pj-pilot#173、claude-env-copy#26、taishokukin-simulator#35、stack-summary#33、freee-auto-entry#105。
