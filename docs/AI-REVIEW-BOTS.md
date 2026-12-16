@@ -1,39 +1,60 @@
-# AIレビューボット展開ガイド
+# AIレビューボットの状況と導入手順
 
-pj-pilot PR #33 で実証済みの4ボットを、他リポジトリへ展開するための手順と費用判断（2026-08時点の調査）。
-いずれも GitHub App のため **導入は各サービスの管理画面での操作が必要**（Actionsと違い自動配布不可）。
+PR を自動でレビューする GitHub App の一覧と、それぞれが今動いているかの記録。
+いずれも GitHub App のため **導入は各サービスの管理画面での操作が必要**（Actions と違い sweeper では配れない）。
 指摘の裁定ポリシーは各リポジトリの CLAUDE.md「AIレビューボット指摘の裁定ポリシー」節を参照。
 
-## 費用と推奨展開範囲（ソロ運用・大半private前提)
+## 稼働状況（2026-12-16 時点）
 
-| ボット | 費用 | 推奨展開 | 理由 |
-|---|---|---|---|
-| **Amazon Q Developer** | **無料**（プレビュー、月間行数制限あり） | ✅ **全リポジトリ** | 無料で全展開できる唯一のセキュリティ系。誤検知あり（PR #33で5件中2件）だが裁定ポリシーで運用可 |
-| **Devin Review** | **無料**（GitHub PR。privateはDevinアカウント要 = 保有済み） | ✅ **全リポジトリ** | 無料・提案diff付きで質が高かった。ステータスチェックが解決しない癖のみ注意（必須化しない運用で吸収済み） |
-| **Cursor Bugbot** | **従量課金 約$1〜1.5/PRレビュー**（2026-06に定額$40/月から移行） | ✅ **全リポジトリ＋月間支出上限** | 課金はPRレビュー実行ごと＝放置リポジトリはコストゼロ。上限（ハードキャップ）で防衛し、リポジトリ選択の手動管理を排除 |
-| **Socket Security** | **publicは無料** / privateはTeam $25/席/月 | ✅ **全リポジトリ** | 無料プランではprivateにレポートが出ないだけで課金も故障もない。publicは自動カバー、有料化すればprivateも即有効 |
+チェックが pass でも、中身をレビューしていないボットがある。表の「根拠」は実際の PR で確かめた記録。
 
-## 導入手順
+| ボット | 状況 | 根拠 |
+|---|---|---|
+| **OpenAI Codex**（chatgpt-codex-connector） | ✅ 動いている | 2026-12-09 以降の PR 238 件中 222 件にレビュー |
+| **GitHub Copilot**（copilot-pull-request-reviewer） | ✅ 動いている | 同 222 件。lockfile だけの PR は GitHub の既定の除外で対象外（正常） |
+| **Socket Security** | ✅ 動いている | 依存が変わる PR にだけレポートを出す（同 24 件） |
+| **Amazon Q Developer** | ⚠️ 2027-01-30 にサポート終了 | 2026-11-18 から新規インストール不可。後継は入れない（下記） |
+| **Devin Review** | ⛔ 試用期間切れで停止中 | 状態表示は success だが説明が「Full review skipped: trial expired and no credits remaining」。2026-12-15 の PR まではレビューしていた |
+| **Cursor Bugbot** | ⛔ 停止中 | 2026-12-06 の PR を最後にチェック自体が付かない |
+| **Cursor Approval Agent / Security Agent** | ⛔ 停止中（設定ではなくプランの問題） | 状態表示は neutral で、説明が「Free trial usage limit reached. Please upgrade to Pro to continue.」。2026-12-06 の PR までは success |
 
-### Amazon Q Developer（全リポジトリ）
-1. https://github.com/apps/amazon-q-developer → Install/Configure
-2. Repository access で **All repositories** を選択
-3. 以後、PR作成時に自動レビュー。月間行数制限に達したら翌月回復（AWSアカウント紐付けで拡張可、ただし従量化するので当面不要）
+確かめた PR: village2017-bbs#14、pj-pilot#173、claude-env-copy#26、taishokukin-simulator#35、stack-summary#33、freee-auto-entry#105。
 
-### Devin Review（全リポジトリ）
-1. Devin にログイン → Integrations（または https://github.com/apps/devin-ai-integration）→ Configure
-2. Repository access で **All repositories** を選択
+### 状況の確かめ方
 
-### Cursor Bugbot（全リポジトリ＋支出上限）
-1. https://github.com/apps/cursor → Configure → **All repositories** → Save
-2. Cursor ダッシュボードで **spending limit（月間上限）** を必ず設定（唯一のコスト防衛線。例: $20/月）
+```bash
+# PR の head に付いたボットの状態と説明（Devin は commit status、Cursor は check run）
+SHA=$(gh pr view <番号> -R sinoda1114/<リポ> --json headRefOid -q .headRefOid)
+gh api repos/sinoda1114/<リポ>/commits/$SHA/statuses --jq '.[] | "\(.context) \(.state) \(.description)"'
+gh api "repos/sinoda1114/<リポ>/commits/$SHA/check-runs" --jq '.check_runs[] | "\(.name) \(.conclusion) \(.output.summary[0:120])"'
+```
+
+## Amazon Q Developer の後継は入れない（2026-12-16 決定）
+
+AWS は後継として Kiro を案内しているが、PR を自動でレビューするのは **Kiro Reviewer**（GitHub Action、プレビュー）だけで、
+Kiro の GitHub アプリ（Kiro Agent）は issue のラベルや `/kiro` コメントで動く作業エージェントでありレビューはしない。
+Kiro Reviewer は次の理由で導入しない。
+
+- 有料プラン限定（Kiro Pro $20/月〜。無料プランでは使えない）。1 回のレビューで使うクレジットは非公開
+- VS Code 版には「1 人 1 日 10 レビューまで」の上限がある。Action に同じ上限が掛かるかは書かれていない
+- プレビューで仕様が変わり得る。各リポジトリにワークフローと `KIRO_API_KEY` が要る
+
+見直すのは、無料になる・料金や上限が公開される・残りのボットで足りなくなった、のいずれかのとき。
+出典: [Kiro Reviewer の告知](https://kiro.dev/changelog/extensions/introducing-kiro-reviewer-preview-vscode/)、
+[kiro-reviewer-action](https://github.com/kirodotdev/kiro-reviewer-action)、[料金](https://kiro.dev/pricing/)。
+
+Q のアプリは 2027-01-30 に止まるのでそのままでよい。先に外すなら https://github.com/settings/installations →
+Amazon Q Developer の Configure → Uninstall。`pr-triage` のボット一覧にある `amazon-q-developer` は、Q が止まれば使われなくなるだけなので残している。
+
+## 導入手順（動いているボット）
+
+Codex と Copilot は導入済み。設定は各サービスの管理画面で行う（手順はこの文書では管理していない）。
 
 ### Socket Security（全リポジトリ）
 1. https://github.com/apps/socket-security → Configure → **All repositories** → Save
-2. 無料プランのためレポートは public のみ。private は課金せず単に何も起きない（有料化すれば即有効）
 
-## 運用ルール（再掲）
+## 運用ルール
 
-- ボットのステータスチェックは**ブランチ保護の必須に含めない**（successに解決しないことがある。必須は `ci / build` / `ci / e2e` のみ）
+- ボットのステータスチェックは**ブランチ保護の必須に含めない**（success に解決しないことや、レビューせずに success を返すことがある。必須は `ci / build` / `ci / e2e` のみ）
 - 指摘は鵜呑みにせず一次情報で裁定。見送りは理由をスレッドに返信して resolve（会話解決必須化がゲートとして効く）
-- **4ボットすべて All repositories** = 新規リポジトリは自動でカバーされる（sweeperと同じ思想・冪等・追加作業ゼロ）。コスト制御はリポジトリ選択ではなく Cursor の月間支出上限で行う
+- 動いていないボットに気付いたら、この表を直す。チェックの色ではなく、説明文とコメントの中身で判断する

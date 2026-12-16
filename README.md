@@ -111,9 +111,11 @@ scripts/sweep.sh                     # ローカルから全リポジトリ見�
    - 配布物は版とチェックサムで固定し、self-test が毎回 GitHub artifact attestation（jdx/jactionlint の CI でビルドされた証明）も照合する
    - **セキュリティの関門ではない**: セキュリティ規則は警告止まりで、correctness も PR に抑止設定を足せば止められる。危ない変更はレビューで止める
 
-## AIレビューボット（Cursor Bugbot / Amazon Q / Devin / Socket）
+## AIレビューボット（Codex / Copilot / Socket ほか）
 
 Actions とは別系統（GitHub App）。導入は各サービスの管理画面でリポジトリを追加する。
+どのボットが実際に動いているか（Amazon Q は 2027-01-30 終了で後継なし、Devin・Cursor は停止中）は
+[docs/AI-REVIEW-BOTS.md](docs/AI-REVIEW-BOTS.md) にまとめている。
 指摘の裁定ポリシーは各リポジトリの CLAUDE.md を参照
 （鵜呑みにせず一次情報で裁定 / 見送り理由をスレッドに返信して resolve / ボットのチェックは必須化しない）。
 
