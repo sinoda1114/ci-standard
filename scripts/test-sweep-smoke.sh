@@ -5,6 +5,7 @@
 #   3) 一覧に 1 件（CI 対象外）→ 行が出て正常終了
 #   4) 保護を一時解除して配布した直後に CI 状態の取得が失敗（HTTP 500）しても、保護が戻る
 #   5) 手動保護（PR 必須）で PUT が 409 → ブランチ + PR を作る。2 回目は PR済み（作り直さない）
+#   7) 既定ブランチへの配布は 1 コミット（Git Data API）にまとめる。保護で拒否されたら一時解除してやり直す
 #   6) CodeQL: private の想定内の 403 は黙って「不可」、PAT の権限不足は警告を出して「不可」、
 #      解析できる言語が無ければ「対象外」、未設定なら有効化して「on」
 # 使い方: bash scripts/test-sweep-smoke.sh
@@ -32,6 +33,10 @@ case "$1" in
       *"-X PUT"*"contents/"*)                exit 0;;                       # sweeper/* ブランチへの PUT
       *"git/ref/heads/main"*)                echo deadbeef; exit 0;;
       *"git/ref/heads/sweeper/"*)            exit 1;;                       # ブランチ未作成
+      *"git/commits/deadbeef"*)              echo basetree; exit 0;;
+      *"-X POST"*"git/trees"*)               cat >/dev/null; echo newtree; exit 0;;
+      *"-X POST"*"git/commits"*)             cat >/dev/null; echo newcommit; exit 0;;
+      *"-X PATCH"*"git/refs/heads/main"*)    cat >/dev/null; echo 'gh: Protected branch update failed for refs/heads/main. (HTTP 422)' >&2; exit 1;;
       *"-X POST"*"git/refs"*)                exit 0;;
       *"contents/"*)                         echo "gh: HTTP 404 Not Found" >&2; exit 1;;   # 未配布
       *"/branches?"*)                        exit 1;;
@@ -48,6 +53,14 @@ case "$1" in
   reprotect)
     case "\$A" in
       *"/user/repos"*)                       printf 'smoke\tmain\n'; exit 0;;
+      *"git/ref/heads/main"*)                echo deadbeef; exit 0;;
+      *"git/commits/deadbeef"*)              echo basetree; exit 0;;
+      *"-X POST"*"git/trees"*)               cat > "$STUB/tree.json"; echo newtree; exit 0;;
+      *"-X POST"*"git/commits"*)             cat > "$STUB/commit.json"; echo newcommit; exit 0;;
+      *"-X PATCH"*"git/refs/heads/main"*)    # 一括コミットで既定ブランチを進める: 保護中は 422、解除後は成功
+        cat >/dev/null
+        if [ "\$(tail -1 "\$STATE" 2>/dev/null)" = UNPROTECTED ]; then echo REF >> "$STUB/refs"; exit 0; fi
+        echo 'gh: Protected branch update failed for refs/heads/main. (HTTP 422)' >&2; exit 1;;
       *"-X PATCH"*"code-scanning/default-setup"*) echo '{"run_id":1}'; exit 0;;
       *"code-scanning/default-setup"*)       echo '{"state":"not-configured","languages":["javascript-typescript"]}'; exit 0;;
       *"contents/package.json"*)             exit 0;;                       # Node リポジトリ
@@ -72,7 +85,7 @@ case "$1" in
     esac;;
 esac
 EOF
-  chmod +x "$STUB/gh"; : > "$STUB/state"; : > "$STUB/calls"
+  chmod +x "$STUB/gh"; : > "$STUB/state"; : > "$STUB/calls"; : > "$STUB/refs"; rm -f "$STUB/tree.json" "$STUB/commit.json"
 }
 fail=0
 check() { # check <名前> <期待rc> <実rc> <出力に含むべき語>
@@ -92,11 +105,17 @@ check "有効化の失敗は警告で知らせる（PAT が Read のみ）" 0 $r
 mk_stub cqnolang; PATH="$STUB:$PATH" bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
 check "解析できる言語が無ければ対象外（PATCH しない）" 0 $rc "codeql:対象外"
 mk_stub reprotect; PATH="$STUB:$PATH" TYPESAFE_API_KEY=dummy bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
-check "解除して配布し CI 取得失敗でも正常終了" 0 $rc "配布(保護を一時解除)"
+check "解除して配布し CI 取得失敗でも正常終了" 0 $rc "コミット:一括:5件(保護を一時解除)"
+check "一括コミットでも各ファイルの結果は配布" 0 $rc "dependabot:配布 / pr-triage:配布(secret:同期)"
+if [ "$(wc -l < "$STUB/refs" | tr -d ' ')" = 1 ] && ! grep -q -- '-X PUT.*contents/.*branch=main' "$STUB/calls"; then echo "ok   既定ブランチへの push は 1 回だけ（ファイルごとの PUT なし）"; else echo "FAIL 既定ブランチへの push 回数: refs=$(wc -l < "$STUB/refs") PUT=$(grep -c -- '-X PUT.*contents/.*branch=main' "$STUB/calls")"; fail=1; fi
+if [ "$(jq -r '[.tree[].path] | sort | join(" ")' "$STUB/tree.json" 2>/dev/null)" = ".github/ISSUE_TEMPLATE/task.yml .github/dependabot.yml .github/workflows/pr-triage.yml AGENTS.md CLAUDE.md" ] && [ "$(jq -r .base_tree "$STUB/tree.json")" = basetree ]; then echo "ok   1 コミットに 5 ファイルが入り、既定ブランチの tree を土台にする"; else echo "FAIL tree の中身: $(cat "$STUB/tree.json" 2>/dev/null)"; fail=1; fi
+if [ "$(jq -r '.tree[] | select(.path == "AGENTS.md") | .content' "$STUB/tree.json")" = "$(cat templates/skeleton/AGENTS.md)" ] && jq -e '.tree[] | select(.path == "AGENTS.md") | .content | endswith("\n")' "$STUB/tree.json" >/dev/null && jq -e '.parents == ["deadbeef"]' "$STUB/commit.json" >/dev/null; then echo "ok   中身は雛形どおり（末尾改行あり）で、親は既定ブランチの先頭"; else echo "FAIL コミットの中身が違う"; fail=1; fi
 check "骨格ファイルも配布される" 0 $rc "骨格:AGENTS:配布 CLAUDE:配布 issue:配布"
 check "CodeQL が未設定なら有効化する" 0 $rc "codeql:on"
 if [ "$(tail -1 "$STUB/state")" = PROTECTED ] && grep -q "保護を再適用" "$STUB/out"; then echo "ok   CI 状態取得失敗の後に保護が戻る"; else echo "FAIL 保護が戻らない: state=$(tr '\n' ' ' < "$STUB/state")"; sed -n '1,30p' "$STUB/out"; fail=1; fi
-mk_stub prpath; PATH="$STUB:$PATH" bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; check "手動保護では PR を作る" 0 $? "dependabot:PR作成 / pr-triage:PR作成"
+mk_stub prpath; PATH="$STUB:$PATH" bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
+check "手動保護では PR を作る" 0 $rc "dependabot:PR作成 / pr-triage:PR作成"
+check "一括コミットが保護で拒否されたら 1 ファイルずつの経路に戻る" 0 $rc "コミット:一括不可のため個別"
 PATH="$STUB:$PATH" bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
 check "2 回目は PR済み（作り直さない）" 0 $rc "dependabot:PR済み / pr-triage:PR済み"
 check "手動保護では骨格は PR にせず見送る" 0 $rc "骨格:AGENTS:保護のため見送り CLAUDE:AGENTS なしのため見送り issue:保護のため見送り"
@@ -125,7 +144,7 @@ check "フォークからの同名 PR は却下と数えない" 0 $? "dependabot
 rm -f "$STUB/closed.json"
 mk_stub reprotect; touch "$STUB/has-agents"; PATH="$STUB:$PATH" TYPESAFE_API_KEY=dummy bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1
 check "既にある AGENTS.md は中身に関係なく触らない" 0 $? "骨格:AGENTS:既存 CLAUDE:"
-if grep -q 'PUT.*contents/AGENTS.md' "$STUB/calls" 2>/dev/null; then echo "FAIL 既存 AGENTS.md に PUT した"; fail=1; else echo "ok   既存 AGENTS.md へ PUT していない"; fi
+if grep -q 'PUT.*contents/AGENTS.md' "$STUB/calls" 2>/dev/null || grep -q '"AGENTS.md"' "$STUB/tree.json" 2>/dev/null; then echo "FAIL 既存 AGENTS.md を書き換えた"; fail=1; else echo "ok   既存 AGENTS.md を書き換えていない"; fi
 rm -f "$STUB/has-agents"
 mk_stub reprotect; touch "$STUB/deleted"; PATH="$STUB:$PATH" TYPESAFE_API_KEY=dummy bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1
 check "人が消した骨格ファイルは置き直さない（AGENTS が無ければ CLAUDE も置かない）" 0 $? "骨格:AGENTS:削除済みのため見送り CLAUDE:AGENTS なしのため見送り issue:削除済みのため見送り"
