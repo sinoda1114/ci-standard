@@ -59,6 +59,7 @@ case "$1" in
       *"-X POST"*"git/commits"*)             cat > "$STUB/commit.json"; echo newcommit; exit 0;;
       *"-X PATCH"*"git/refs/heads/main"*)    # 一括コミットで既定ブランチを進める: 保護中は 422、解除後は成功
         cat >/dev/null
+        [ -f "$STUB/moved" ] && { echo 'gh: Update is not a fast forward (HTTP 422)' >&2; exit 1; }   # 判定の後に人が push した
         if [ "\$(tail -1 "\$STATE" 2>/dev/null)" = UNPROTECTED ]; then echo REF >> "$STUB/refs"; exit 0; fi
         echo 'gh: Protected branch update failed for refs/heads/main. (HTTP 422)' >&2; exit 1;;
       *"-X PATCH"*"code-scanning/default-setup"*) echo '{"run_id":1}'; exit 0;;
@@ -110,6 +111,8 @@ check "一括コミットでも各ファイルの結果は配布" 0 $rc "dependa
 if [ "$(wc -l < "$STUB/refs" | tr -d ' ')" = 1 ] && ! grep -q -- '-X PUT.*contents/.*branch=main' "$STUB/calls"; then echo "ok   既定ブランチへの push は 1 回だけ（ファイルごとの PUT なし）"; else echo "FAIL 既定ブランチへの push 回数: refs=$(wc -l < "$STUB/refs") PUT=$(grep -c -- '-X PUT.*contents/.*branch=main' "$STUB/calls")"; fail=1; fi
 if [ "$(jq -r '[.tree[].path] | sort | join(" ")' "$STUB/tree.json" 2>/dev/null)" = ".github/ISSUE_TEMPLATE/task.yml .github/dependabot.yml .github/workflows/pr-triage.yml AGENTS.md CLAUDE.md" ] && [ "$(jq -r .base_tree "$STUB/tree.json")" = basetree ]; then echo "ok   1 コミットに 5 ファイルが入り、既定ブランチの tree を土台にする"; else echo "FAIL tree の中身: $(cat "$STUB/tree.json" 2>/dev/null)"; fail=1; fi
 if [ "$(jq -r '.tree[] | select(.path == "AGENTS.md") | .content' "$STUB/tree.json")" = "$(cat templates/skeleton/AGENTS.md)" ] && jq -e '.tree[] | select(.path == "AGENTS.md") | .content | endswith("\n")' "$STUB/tree.json" >/dev/null && jq -e '.parents == ["deadbeef"]' "$STUB/commit.json" >/dev/null; then echo "ok   中身は雛形どおり（末尾改行あり）で、親は既定ブランチの先頭"; else echo "FAIL コミットの中身が違う"; fail=1; fi
+first() { grep -n -m1 -- "$1" "$STUB/calls" | cut -d: -f1; }
+if [ "$(first 'git/ref/heads/main')" -lt "$(first 'contents/.github/dependabot.yml')" ]; then echo "ok   親の先頭は配布判定の前に取る"; else echo "FAIL 先頭を配布判定の後に取った"; fail=1; fi
 check "骨格ファイルも配布される" 0 $rc "骨格:AGENTS:配布 CLAUDE:配布 issue:配布"
 check "CodeQL が未設定なら有効化する" 0 $rc "codeql:on"
 if [ "$(tail -1 "$STUB/state")" = PROTECTED ] && grep -q "保護を再適用" "$STUB/out"; then echo "ok   CI 状態取得失敗の後に保護が戻る"; else echo "FAIL 保護が戻らない: state=$(tr '\n' ' ' < "$STUB/state")"; sed -n '1,30p' "$STUB/out"; fail=1; fi
@@ -149,4 +152,9 @@ rm -f "$STUB/has-agents"
 mk_stub reprotect; touch "$STUB/deleted"; PATH="$STUB:$PATH" TYPESAFE_API_KEY=dummy bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1
 check "人が消した骨格ファイルは置き直さない（AGENTS が無ければ CLAUDE も置かない）" 0 $? "骨格:AGENTS:削除済みのため見送り CLAUDE:AGENTS なしのため見送り issue:削除済みのため見送り"
 rm -f "$STUB/deleted"
+mk_stub reprotect; touch "$STUB/moved"; PATH="$STUB:$PATH" TYPESAFE_API_KEY=dummy bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
+check "判定の後に既定ブランチが進んでいたら一括コミットを捨てて個別に配る" 0 $rc "コミット:一括不可のため個別"
+check "個別の経路では従来どおり保護を一時解除して置く" 0 $rc "dependabot:配布(保護を一時解除)"
+if [ ! -s "$STUB/refs" ]; then echo "ok   進んだ先頭を一括コミットで上書きしていない"; else echo "FAIL 進んだ先頭を上書きした"; fail=1; fi
+rm -f "$STUB/moved"
 exit $fail

@@ -122,10 +122,15 @@ put_file() { # put_file <repo> <branch> <path> <message> <content> [sha] → 0 �
   fi
 }
 
-flush_batch() { # flush_batch <repo> <branch> → 0 成功（積み荷なしを含む） / 2 保護で拒否 / 1 その他。積み荷は消さない
-  local R=$1 B=$2 HEAD BASE TREE COMMIT MSG ERR i ENTRIES=""
+branch_head() { # branch_head <repo> <branch> → 先頭のコミット SHA を出力（取れなければ空）
+  gh api "/repos/${OWNER}/$1/git/ref/heads/$2" -q .object.sha 2>>"$ERRLOG"
+}
+
+flush_batch() { # flush_batch <repo> <branch> <親SHA> → 0 成功（積み荷なしを含む） / 2 保護で拒否 / 1 その他。積み荷は消さない
+  # 親は配布判定の「前」に取った先頭（commit_batch が渡す）。判定の後に人が push していれば force=false の更新が
+  # 早送りでなくなって失敗するので、判定に使っていない変更を上書きしない
+  local R=$1 B=$2 HEAD=$3 BASE TREE COMMIT MSG ERR i ENTRIES=""
   [ ${#BATCH_PATHS[@]} -eq 0 ] && return 0
-  HEAD=$(gh api "/repos/${OWNER}/${R}/git/ref/heads/${B}" -q .object.sha 2>>"$ERRLOG")
   [ -n "$HEAD" ] || return 1
   BASE=$(gh api "/repos/${OWNER}/${R}/git/commits/${HEAD}" -q .tree.sha 2>>"$ERRLOG")
   [ -n "$BASE" ] || return 1
@@ -140,7 +145,7 @@ flush_batch() { # flush_batch <repo> <branch> → 0 成功（積み荷なしを�
   COMMIT=$(jq -n --arg m "$MSG" --arg t "$TREE" --arg p "$HEAD" '{message:$m, tree:$t, parents:[$p]}' |
     gh api -X POST "/repos/${OWNER}/${R}/git/commits" --input - -q .sha 2>>"$ERRLOG")
   [ -n "$COMMIT" ] || return 1
-  # force=false: 読んでから進めるまでに誰かが push していたら 422（早送りでない）で失敗させ、個別配布に回す
+  # force=false: 親を取ってから誰かが push していたら 422（早送りでない）で失敗させ、個別配布に回す
   if ! ERR=$(jq -n --arg s "$COMMIT" '{sha:$s, force:false}' |
        gh api -X PATCH "/repos/${OWNER}/${R}/git/refs/heads/${B}" --input - 2>&1 >/dev/null); then
     is_protection_rejection "$ERR" && return 2
@@ -539,17 +544,20 @@ sync_files() { # sync_files <repo> <branch> → DEP / PRT / SKL（既定ブラ�
 #   保護で拒否 → sweeper 管理の保護（deliver_file と同じ条件）なら一時解除してやり直す
 #   それでも置けない → 積み荷を捨て、sync_files を 1 ファイルずつの経路でやり直す（PR・見送り・失敗の判定は従来どおり）
 commit_batch() {
-  local R=$1 B=$2 N rc
+  local R=$1 B=$2 N rc HEAD
+  BATCH_NOTE=""
+  HEAD=$(branch_head "$R" "$B")   # 配布判定の前に親を固定する（flush_batch の注記）
+  [ -n "$HEAD" ] || { sync_files "$R" "$B"; BATCH_NOTE="先頭が取れず個別"; return 0; }
   BATCH_TARGET="${R}/${B}"; BATCH_PATHS=(); BATCH_CONTENTS=(); BATCH_MSGS=()
   sync_files "$R" "$B"
-  BATCH_TARGET=""; N=${#BATCH_PATHS[@]}; BATCH_NOTE=""
+  BATCH_TARGET=""; N=${#BATCH_PATHS[@]}
   [ "$N" -eq 0 ] && return 0
-  flush_batch "$R" "$B"; rc=$?
+  flush_batch "$R" "$B" "$HEAD"; rc=$?
   if [ $rc -eq 2 ] && [ -n "${KIND:-}" ] && [ "${CI_INSTALLED_NOW:-false}" = true ] && sweeper_managed_protection "$R" "$B"; then
     REPROTECT_REPO="$R"; REPROTECT_BRANCH="$B"; REPROTECT_CONTEXTS="$CONTEXTS"   # 解除の前に積む（deliver_file と同じ）
     if unprotect "$R" "$B"; then
       UNPROTECTED_FOR_FIX=true
-      flush_batch "$R" "$B"; rc=$?
+      flush_batch "$R" "$B" "$HEAD"; rc=$?
       [ $rc -eq 0 ] && { BATCH_NOTE="一括:${N}件(保護を一時解除)"; BATCH_PATHS=(); BATCH_CONTENTS=(); BATCH_MSGS=(); return 0; }
     fi
   fi
