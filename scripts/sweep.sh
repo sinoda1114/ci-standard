@@ -150,7 +150,7 @@ flush_batch() { # flush_batch <repo> <branch> <親SHA> → 0 成功（積み荷�
        gh api -X PATCH "/repos/${OWNER}/${R}/git/refs/heads/${B}" --input - 2>&1 >/dev/null); then
     is_protection_rejection "$ERR" && return 2
     printf '%s\n' "$ERR" >>"$ERRLOG"
-    echo "::warning::一括コミット失敗 ${R}: $(printf '%s' "$ERR" | tail -1)"
+    echo "::warning::一括コミット失敗のため個別の経路で配る ${R}: $(printf '%s' "$ERR" | tail -1)"
     return 1
   fi
 }

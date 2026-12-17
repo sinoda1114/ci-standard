@@ -119,6 +119,7 @@ if [ "$(tail -1 "$STUB/state")" = PROTECTED ] && grep -q "保護を再適用" "$
 mk_stub prpath; PATH="$STUB:$PATH" bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
 check "手動保護では PR を作る" 0 $rc "dependabot:PR作成 / pr-triage:PR作成"
 check "一括コミットが保護で拒否されたら 1 ファイルずつの経路に戻る" 0 $rc "コミット:一括不可のため個別"
+if grep -q '一括コミット失敗' "$STUB/out"; then echo "FAIL 保護による拒否を保護以外の失敗と判定した"; fail=1; else echo "ok   PATCH ref の 422 を保護による拒否と判定した"; fi
 PATH="$STUB:$PATH" bash scripts/sweep.sh < /dev/null > "$STUB/out" 2>&1; rc=$?
 check "2 回目は PR済み（作り直さない）" 0 $rc "dependabot:PR済み / pr-triage:PR済み"
 check "手動保護では骨格は PR にせず見送る" 0 $rc "骨格:AGENTS:保護のため見送り CLAUDE:AGENTS なしのため見送り issue:保護のため見送り"
