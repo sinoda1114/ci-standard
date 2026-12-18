@@ -23,6 +23,13 @@
 #   - それ以外（手動の保護・ルールセット）なら sweeper/<name> ブランチに置いて PR を作る（冪等。PR があれば再利用）
 #   （2026-09-20 までの sweeper は dependabot.yml の配布が保護リポジトリ全てで 409 のまま放置されていた）
 #
+# 既定ブランチへの直接配布は 1 リポジトリ 1 コミットにまとめる（commit_batch）:
+#   A 節（dependabot / pr-triage / 骨格）が既定ブランチへ置くファイルは put_file が BATCH_* に積むだけにし、
+#   最後に Git Data API で 1 コミットにして ref を進める。Vercel 等の git 連携は push ごとに本番デプロイを作るため、
+#   1 ファイル 1 コミットだと配布 1 回で数件のデプロイを消費する（ci-standard #49。Hobby は 1 日 100 件まで）。
+#   保護で拒否されたら（sweeper 管理の保護なら）一時解除してやり直し、それでも置けなければ従来どおり 1 ファイルずつ配る。
+#   標準CIの初回導入（ci.yml / ci.yml.bak）はリポジトリに 1 度きりなので、まとめずに従来の経路で置く
+#
 # 試験: ONLY="repo1 repo2" bash scripts/sweep.sh で対象を絞れる。
 #
 # B. Node/Python リポジトリの CI/CD
@@ -90,17 +97,60 @@ exists() { # exists <repo> <path> → 0 ある / 1 無い（404） / 2 取得失
   return 2
 }
 
-put_file() { # put_file <repo> <branch> <path> <message> <content> [sha] → 0 成功 / 2 保護ブランチで拒否 / 1 その他
+is_protection_rejection() { # is_protection_rejection <gh の stderr> → 0 なら保護による拒否
+  # 保護による拒否は HTTP 409（クラシック保護）または 422（ruleset の GH013 系）で、本文に保護の種類が入る
+  printf '%s' "$1" | grep -Eq 'HTTP (409|422)' && printf '%s' "$1" | grep -Eqi 'status check|pull request|protected branch|repository rule|GH013'
+}
+
+# 一括コミットの積み荷（commit_batch が 1 コミットにする）。BATCH_TARGET が "<repo>/<branch>" の間、その宛先への put_file は積むだけ
+BATCH_TARGET=""; BATCH_PATHS=(); BATCH_CONTENTS=(); BATCH_MSGS=()
+
+put_file() { # put_file <repo> <branch> <path> <message> <content> [sha] → 0 成功（または積んだ） / 2 保護ブランチで拒否 / 1 その他
   local R=$1 B=$2 P=$3 M=$4 C=$5 S=${6:-} ERR
+  if [ -n "$BATCH_TARGET" ] && [ "${R}/${B}" = "$BATCH_TARGET" ]; then
+    BATCH_PATHS+=("$P"); BATCH_CONTENTS+=("$C"); BATCH_MSGS+=("$M"); return 0
+  fi
   local ARGS=(-X PUT "/repos/${OWNER}/${R}/contents/${P}" -f message="$M" -f branch="$B" -f content="$(printf '%s\n' "$C" | base64 | tr -d '\n')")
   [ -n "$S" ] && ARGS+=(-f sha="$S")
   if ! ERR=$(gh api "${ARGS[@]}" 2>&1 >/dev/null); then
-    # 保護による拒否は HTTP 409（クラシック保護）または 422（ruleset の GH013 系）で、本文に保護の種類が入る
-    if printf '%s' "$ERR" | grep -Eq 'HTTP (409|422)' && printf '%s' "$ERR" | grep -Eqi 'status check|pull request|protected branch|repository rule|GH013'; then
+    if is_protection_rejection "$ERR"; then
       return 2   # 想定内（deliver_file が別経路へ回す）。ERRLOG には残さない
     fi
     printf '%s\n' "$ERR" >>"$ERRLOG"
     echo "::warning::put_file 失敗 ${R}/${P}: $(printf '%s' "$ERR" | tail -1)"
+    return 1
+  fi
+}
+
+branch_head() { # branch_head <repo> <branch> → 先頭のコミット SHA を出力（取れなければ空）
+  gh api "/repos/${OWNER}/$1/git/ref/heads/$2" -q .object.sha 2>>"$ERRLOG"
+}
+
+flush_batch() { # flush_batch <repo> <branch> <親SHA> → 0 成功（積み荷なしを含む） / 2 保護で拒否 / 1 その他。積み荷は消さない
+  # 親は配布判定の「前」に取った先頭（commit_batch が渡す）。判定の後に人が push していれば force=false の更新が
+  # 早送りでなくなって失敗するので、判定に使っていない変更を上書きしない
+  local R=$1 B=$2 HEAD=$3 BASE TREE COMMIT MSG ERR i ENTRIES=""
+  [ ${#BATCH_PATHS[@]} -eq 0 ] && return 0
+  [ -n "$HEAD" ] || return 1
+  BASE=$(gh api "/repos/${OWNER}/${R}/git/commits/${HEAD}" -q .tree.sha 2>>"$ERRLOG")
+  [ -n "$BASE" ] || return 1
+  for i in "${!BATCH_PATHS[@]}"; do   # 末尾の改行は put_file（printf '%s\n'）と同じバイト列にそろえる
+    ENTRIES+=$(jq -n --arg p "${BATCH_PATHS[$i]}" --arg c "${BATCH_CONTENTS[$i]}" '{path:$p, mode:"100644", type:"blob", content:($c + "\n")}')
+  done
+  TREE=$(printf '%s' "$ENTRIES" | jq -s --arg base "$BASE" '{base_tree:$base, tree:.}' |
+    gh api -X POST "/repos/${OWNER}/${R}/git/trees" --input - -q .sha 2>>"$ERRLOG")
+  [ -n "$TREE" ] || return 1
+  if [ ${#BATCH_MSGS[@]} -eq 1 ]; then MSG="${BATCH_MSGS[0]}"
+  else MSG="chore: 標準設定を配布（${#BATCH_MSGS[@]} 件） [sweeper]"$'\n'; for i in "${!BATCH_MSGS[@]}"; do MSG+=$'\n'"- ${BATCH_MSGS[$i]}"; done; fi
+  COMMIT=$(jq -n --arg m "$MSG" --arg t "$TREE" --arg p "$HEAD" '{message:$m, tree:$t, parents:[$p]}' |
+    gh api -X POST "/repos/${OWNER}/${R}/git/commits" --input - -q .sha 2>>"$ERRLOG")
+  [ -n "$COMMIT" ] || return 1
+  # force=false: 親を取ってから誰かが push していたら 422（早送りでない）で失敗させ、個別配布に回す
+  if ! ERR=$(jq -n --arg s "$COMMIT" '{sha:$s, force:false}' |
+       gh api -X PATCH "/repos/${OWNER}/${R}/git/refs/heads/${B}" --input - 2>&1 >/dev/null); then
+    is_protection_rejection "$ERR" && return 2
+    printf '%s\n' "$ERR" >>"$ERRLOG"
+    echo "::warning::一括コミット失敗のため個別の経路で配る ${R}: $(printf '%s' "$ERR" | tail -1)"
     return 1
   fi
 }
@@ -484,6 +534,39 @@ jobs:
 EOF
 }
 
+sync_files() { # sync_files <repo> <branch> → DEP / PRT / SKL（既定ブランチへ置くファイルの配布。BATCH_TARGET の間は積むだけ）
+  sync_dependabot "$1" "$2"        # → DEP（サブシェルにしない: UNPROTECTED_FOR_FIX と積み荷を親へ伝えるため）
+  sync_pr_triage "$1" "$2"         # → PRT
+  sync_skeletons "$1" "$2"         # → SKL
+}
+
+# commit_batch <repo> <branch> → 既定ブランチ向けの配布を 1 コミットで置く。BATCH_NOTE に結果（積み荷なしは空）
+#   保護で拒否 → sweeper 管理の保護（deliver_file と同じ条件）なら一時解除してやり直す
+#   それでも置けない → 積み荷を捨て、sync_files を 1 ファイルずつの経路でやり直す（PR・見送り・失敗の判定は従来どおり）
+commit_batch() {
+  local R=$1 B=$2 N rc HEAD
+  BATCH_NOTE=""
+  HEAD=$(branch_head "$R" "$B")   # 配布判定の前に親を固定する（flush_batch の注記）
+  [ -n "$HEAD" ] || { sync_files "$R" "$B"; BATCH_NOTE="先頭が取れず個別"; return 0; }
+  BATCH_TARGET="${R}/${B}"; BATCH_PATHS=(); BATCH_CONTENTS=(); BATCH_MSGS=()
+  sync_files "$R" "$B"
+  BATCH_TARGET=""; N=${#BATCH_PATHS[@]}
+  [ "$N" -eq 0 ] && return 0
+  flush_batch "$R" "$B" "$HEAD"; rc=$?
+  if [ $rc -eq 2 ] && [ -n "${KIND:-}" ] && [ "${CI_INSTALLED_NOW:-false}" = true ] && sweeper_managed_protection "$R" "$B"; then
+    REPROTECT_REPO="$R"; REPROTECT_BRANCH="$B"; REPROTECT_CONTEXTS="$CONTEXTS"   # 解除の前に積む（deliver_file と同じ）
+    if unprotect "$R" "$B"; then
+      UNPROTECTED_FOR_FIX=true
+      flush_batch "$R" "$B" "$HEAD"; rc=$?
+      [ $rc -eq 0 ] && { BATCH_NOTE="一括:${N}件(保護を一時解除)"; BATCH_PATHS=(); BATCH_CONTENTS=(); BATCH_MSGS=(); return 0; }
+    fi
+  fi
+  BATCH_PATHS=(); BATCH_CONTENTS=(); BATCH_MSGS=()
+  if [ $rc -eq 0 ]; then BATCH_NOTE="一括:${N}件"; return 0; fi
+  sync_files "$R" "$B"
+  BATCH_NOTE="一括不可のため個別"
+}
+
 echo "| repo | 結果 |"
 echo "|---|---|"
 
@@ -533,8 +616,8 @@ while IFS=$'\t' read -r NAME BRANCH <&3; do   # 一覧は fd 3 から読む（�
   LBL=$(sync_labels "$NAME")
   SS=$(sync_secret_scanning "$NAME")
   CQ=$(sync_code_scanning "$NAME")
-  sync_dependabot "$NAME" "$BRANCH"        # → DEP（サブシェルにしない: UNPROTECTED_FOR_FIX を親へ伝えるため）
-  sync_pr_triage "$NAME" "$BRANCH"         # → PRT
+  cleanup_sweeper_branches "$NAME"         # 閉じた/マージ済み sweeper PR のブランチを掃除（却下の記録は閉じた PR 自体に残る）
+  commit_batch "$NAME" "$BRANCH"           # → DEP / PRT / SKL / BATCH_NOTE（既定ブランチへの直接配布は 1 コミット）
   # 鍵は「標準の呼び出しが既定ブランチにある」リポジトリだけに同期する（今回置いた直後も含む）。
   # PR で届ける途中のリポジトリには置かない（マージされれば翌日 PRT_PRESENT で同期される）
   if $PRT_PRESENT; then sync_pr_triage_secret "$NAME"; else
@@ -543,9 +626,8 @@ while IFS=$'\t' read -r NAME BRANCH <&3; do   # 一覧は fd 3 から読む（�
       *) PRS="対象外";;   # 独自 / 失敗 / 雛形なし / PR で配布中 / 却下済み / 作成不可 / 取得失敗
     esac
   fi
-  cleanup_sweeper_branches "$NAME"         # 閉じた/マージ済み sweeper PR のブランチを掃除（却下の記録は閉じた PR 自体に残る）
-  sync_skeletons "$NAME" "$BRANCH"         # → SKL
   OPS="ラベル:${LBL} / scanning:${SS} / codeql:${CQ} / dependabot:${DEP} / pr-triage:${PRT}(secret:${PRS}) / 骨格:${SKL}"
+  [ -n "$BATCH_NOTE" ] && OPS="${OPS} / コミット:${BATCH_NOTE}"
 
   # ---- B. CI/CD（Node/Python のみ） ----
   if $KIND_ERR; then

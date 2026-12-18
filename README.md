@@ -45,6 +45,13 @@ sweeper の PR（保護リポジトリへの dependabot / pr-triage）を**マ�
 （`sweeper/<名前>-*`）**すべて**にラベル `sweeper-superseded` を付ければ翌朝から再提案される。ラベルが無ければ先に作る:
 `gh label create sweeper-superseded -R sinoda1114/<repo>`（詳細は `repo-policy.yml`）。
 
+sweeper が既定ブランチへ直接置くファイル（dependabot / pr-triage / 骨格）は、**1 リポジトリにつき 1 コミット**にまとめる
+（Git Data API で tree を作って ref を進める）。Vercel などの git 連携は push のたびに本番デプロイを作り、
+Hobby は 1 日 100 件が上限のため、1 ファイル 1 コミットだと全体配布の日に上限を使い切る（#49）。
+保護で一括コミットを置けないリポジトリは、従来どおり 1 ファイルずつ（PR・見送りを含む）配る。
+標準CIの初回導入（`ci.yml` と退避する `ci.yml.bak`）はリポジトリに 1 度きりなので、まとめずに別コミットで置く。
+Vercel の Ignored Build Step（`ignoreCommand`）は使わない。Vercel の文書では、取り消したビルドもデプロイ数に数えられる。
+
 **型に入れないもの**（理由は repo-policy.yml の `excluded` を参照）: GitHub Project 板の作成
 （Status カラム定義が Web UI 必須で冪等化できない）、GitHub 既定ラベルの削除（破壊的）、
 セッション間連絡の配布（使うプロジェクトが限られ、かつリポジトリの状態ではない）。
