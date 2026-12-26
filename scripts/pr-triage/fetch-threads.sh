@@ -10,7 +10,7 @@ owner="${repo%%/*}"; name="${repo##*/}"
 page="${PR_TRIAGE_PAGE:-100}"
 # --paginate は $endCursor 変数と pageInfo を要求する。--slurp は --jq と併用不可なので、
 # ページ配列を jq で 1 つの配列へ畳む。
-gh api graphql --paginate --slurp -F owner="$owner" -F name="$name" -F num="$num" -F page="$page" -f query='
+gh api graphql --paginate --slurp -f owner="$owner" -f name="$name" -F num="$num" -F page="$page" -f query='
 query($owner:String!,$name:String!,$num:Int!,$page:Int!,$endCursor:String){
   repository(owner:$owner,name:$name){
     pullRequest(number:$num){
