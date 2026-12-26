@@ -31,11 +31,11 @@ jobs:
           FAIL=0
           while IFS= read -r URL; do
             case "$URL" in ""|\#*) continue;; esac
-            CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 20 "$URL" || echo "000")
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 20 "$URL") || true
             # 一時的な揺らぎ対策: 失敗時は20秒後に1回だけ再試行
             if ! case "$CODE" in 2*|3*) true;; *) false;; esac; then
               sleep 20
-              CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 20 "$URL" || echo "000")
+              CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 20 "$URL") || true
             fi
             case "$CODE" in
               2*|3*) echo "OK   $CODE $URL" ;;

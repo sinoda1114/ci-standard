@@ -227,7 +227,7 @@ jobs:
         if: needs.detect.outputs.has-node == 'true'
         run: |
           if [ -f .github/ci.env ]; then
-            grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
+            sed '/^\s*#/d' .github/ci.env >> "$GITHUB_ENV"
           fi
 
       - name: 実行対象スクリプトを判定
@@ -266,7 +266,7 @@ jobs:
               if [ -f yarn.lock ]; then corepack yarn install --immutable || yarn install --frozen-lockfile
               else echo "::warning::yarn.lock が無いためロック無しインストール（lockfile のコミットを推奨）"; yarn install; fi ;;
             *)
-              if [ -f package-lock.json ]; then npm ci
+              if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci
               else echo "::warning::package-lock.json が無いためロック無しインストール（lockfile のコミットを推奨）"; npm install; fi ;;
           esac
 
@@ -779,9 +779,6 @@ jobs:
     if: needs.detect.outputs.has-node == 'true' && needs.detect.outputs.has-e2e == 'true' && needs.detect.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
-      CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -797,7 +794,7 @@ jobs:
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
           if [ -f .github/ci.env ]; then
-            grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
+            sed '/^\s*#/d' .github/ci.env >> "$GITHUB_ENV"
           fi
 
       - name: Install dependencies
@@ -825,7 +822,7 @@ jobs:
               if [ -f yarn.lock ]; then corepack yarn install --immutable || yarn install --frozen-lockfile
               else echo "::warning::yarn.lock が無いためロック無しインストール（lockfile のコミットを推奨）"; yarn install; fi ;;
             *)
-              if [ -f package-lock.json ]; then npm ci
+              if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci
               else echo "::warning::package-lock.json が無いためロック無しインストール（lockfile のコミットを推奨）"; npm install; fi ;;
           esac
 
@@ -840,8 +837,18 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
+      # Secrets は E2E を動かすこのステップだけに渡す（依存のインストールなどから見えないようにする）。
+      # 渡されていないときは何も設定しない（空文字で .github/ci.env の値を消さないため）
       - name: E2E tests
-        run: ${{ needs.detect.outputs.pm }} run test:e2e
+        env:
+          PM: ${{ needs.detect.outputs.pm }}
+          MAPPED_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          MAPPED_CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+        run: |
+          if [ -n "$MAPPED_CLERK_PUBLISHABLE_KEY" ]; then export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$MAPPED_CLERK_PUBLISHABLE_KEY"; fi
+          if [ -n "$MAPPED_CLERK_SECRET_KEY" ]; then export CLERK_SECRET_KEY="$MAPPED_CLERK_SECRET_KEY"; fi
+          unset MAPPED_CLERK_PUBLISHABLE_KEY MAPPED_CLERK_SECRET_KEY
+          "$PM" run test:e2e
 
       - name: Upload Playwright report
         if: failure()

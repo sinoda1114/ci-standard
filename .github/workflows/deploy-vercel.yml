@@ -46,7 +46,7 @@ jobs:
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
           if [ -f .github/ci.env ]; then
-            grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
+            sed '/^\s*#/d' .github/ci.env >> "$GITHUB_ENV"
           fi
 
       - name: VERCEL_ORG_ID / VERCEL_PROJECT_ID の存在確認
@@ -80,7 +80,7 @@ jobs:
             # 反映伝播を考慮して最大3回（10秒間隔）リトライ
             for i in 1 2 3; do
               sleep 10
-              CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 20 "$DEPLOY_HEALTHCHECK_URL")
+              CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 20 "$DEPLOY_HEALTHCHECK_URL") || CODE=000  # 転送先につながらないと、途中の 302 が残る
               echo "healthcheck($i): $DEPLOY_HEALTHCHECK_URL => $CODE"
               case "$CODE" in 2*|3*) break ;; esac
             done
