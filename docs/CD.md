@@ -25,8 +25,8 @@ CIの後段。「main にマージされたら、人間の記憶に頼らず本�
 5. `package.json` の `deploy` スクリプトが非対話で完結することを確認
    （wrangler は CLOUDFLARE_API_TOKEN があれば login 不要）
 
-Vercel 系は同じ構造の deploy-vercel.yml を必要になった時点で追加する
-（shinoda-dev-lp が第一候補。Vercel は git 連携でも代替可能なので、その選択も含めて判断）。
+Vercel 系は `templates/deploy-vercel-caller.yml` を使う（必要な Secrets と `.github/ci.env` の値はそのファイルの冒頭）。
+Vercel の git 連携でも代替できる。
 
 ## ロールバック手順（Cloudflare Pages）
 

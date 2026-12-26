@@ -3,7 +3,7 @@
 #
 # やること:
 #   1. 言語判定（package.json → Node / pyproject.toml・requirements.txt → Python）
-#   2. .github/workflows/ci.yml に呼び出し側ワークフローを配置（既存 ci.yml は .bak 退避）
+#   2. .github/workflows/ci.yml に呼び出し側ワークフローを配置（既存 ci.yml は .github/ci.yml.bak へ退避）
 #   3. main ブランチ保護を設定（必須チェック: ci / build（+ ci / e2e）、会話解決必須）
 #
 # 使い方:
@@ -16,7 +16,7 @@
 #     その場合は警告を出して続行する。
 set -euo pipefail
 
-STANDARD_REPO="sinoda1114/ci-standard"
+TEMPLATES="$(cd "$(dirname "$0")/../templates" && pwd)"
 TARGET="${1:?対象リポジトリのパスを指定してください}"
 PROTECT=true
 [ "${2:-}" = "--no-protect" ] && PROTECT=false
@@ -43,23 +43,13 @@ echo "== $NWO: $LANG_KIND として設定します (default branch: $DEFAULT_BRA
 # 2. 呼び出し側 ci.yml を配置
 mkdir -p .github/workflows
 if [ -f .github/workflows/ci.yml ]; then
-  cp .github/workflows/ci.yml .github/workflows/ci.yml.bak
-  echo "   既存 ci.yml を ci.yml.bak に退避"
+  BAK=.github/ci.yml.bak
+  [ -e "$BAK" ] && BAK=".github/ci.yml.$(date +%Y%m%d%H%M%S).bak"   # sweeper が残した元の CI を消さない
+  cp .github/workflows/ci.yml "$BAK"
+  echo "   既存 ci.yml を $BAK に退避"
 fi
-cat > .github/workflows/ci.yml <<EOF
-# 標準CI呼び出し（実体: https://github.com/${STANDARD_REPO}）
-name: CI
-
-on:
-  pull_request:
-  push:
-    branches: [${DEFAULT_BRANCH}]
-
-jobs:
-  ci:
-    # secrets: inherit は付けない（最小権限。必要なリポだけ呼び出し側で secrets 明示マップ）
-    uses: ${STANDARD_REPO}/.github/workflows/${LANG_KIND}-ci.yml@main
-EOF
+BRANCH_YAML=$(printf %s "$DEFAULT_BRANCH" | sed "s/'/''/g; s/[&|\\\\]/\\\\&/g")
+sed "s|branches: \[main\]|branches: ['${BRANCH_YAML}']|" "$TEMPLATES/${LANG_KIND}-caller.yml" > .github/workflows/ci.yml
 echo "   .github/workflows/ci.yml 配置完了（コミットは手動で）"
 
 # 3. ブランチ保護

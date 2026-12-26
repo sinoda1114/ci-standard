@@ -23,12 +23,12 @@ _spec.loader.exec_module(vt)
 
 def problems(src: str) -> list[str]:
     """YAML 文字列を検査し、問題メッセージの一覧を返す。"""
-    return [p.text for p in vt.check("t.yml", yaml.safe_load(src))]
+    return [p.text for p in vt.check("t.yml", vt.load(src))]
 
 
 def kinds(src: str) -> list[str]:
     """YAML 文字列を検査し、問題の種別の一覧を返す。"""
-    return [p.kind for p in vt.check("t.yml", yaml.safe_load(src))]
+    return [p.kind for p in vt.check("t.yml", vt.load(src))]
 
 
 class TestEventNames(unittest.TestCase):
