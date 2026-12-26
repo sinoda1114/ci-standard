@@ -12,6 +12,7 @@ STUB=$(mktemp -d); trap 'rm -rf "$STUB"' EXIT
 #   runs:    -q 適用後の 1 行（"結論<TAB>日付<TAB>URL<TAB>sha"）。"E404" / "E403" / "E500" ならその HTTP エラー
 #   alerts:  -q 適用後の出力（パッケージ名を 1 行 1 件）。空なら 0 件。"E404" / "E403" / "EDISABLED" ならエラー
 #   例外リスト: .github/audit-allowlist の中身。省略・空なら 404（ファイルなし）。"E403" / "E500" ならその HTTP エラー
+#   SELF（変数）: ci-standard 自身のワークフローの runs の応答（結論<TAB>日付<TAB>URL）。省略なら緑。"E500" ならエラー
 #   既定ブランチの先頭 sha は常に HEADSHA
 mk_stub() {
   cat > "$STUB/gh" <<EOF
@@ -28,6 +29,8 @@ case "\$A" in
   *"/branches/"*)        echo HEADSHA; exit 0;;
   *"/actions/workflows/ci.yml/runs"*)
     case "$2" in E*) err "$2";; esac; printf '%b\n' "$2"; exit 0;;
+  *"/ci-standard/actions/workflows/"*)
+    case "${SELF:-}" in E*) err "${SELF:-}";; esac; printf '%b\n' "${SELF:-success\t2026-09-22\thttps://example/self}"; exit 0;;
   *"/dependabot/alerts"*)
     case "$3" in E*) err "$3";; esac; printf '%b' "$3"; exit 0;;
   *"/contents/.github/audit-allowlist"*)
@@ -102,11 +105,23 @@ run >/dev/null
 # 今の main を検証した結果ではないので拾わない（拾うと Issue が永久に閉じない。shinoda-dev-lp で実際に起きた）
 mk_stub "$PUB" 'failure\t2026-08-08\thttps://example/run/7\tOLDSHA' ''
 run >/dev/null; first_is_ok && ok "先頭コミット以外の古い失敗は拾わない" || ng "先頭コミット以外の古い失敗は拾わない"
+has "検証した CI の結果が無いリポジトリ: 1 件" && has "pub-repo" && ok "結論が不明なリポジトリの名前は残す" || ng "結論が不明なリポジトリの名前は残す"
+
+mk_stub "$PUB" '' ''
+run >/dev/null; first_is_ok && has "結果が無いリポジトリ: 1 件" && ok "main で一度も走っていない CI も不明として残す" || ng "main で一度も走っていない CI も不明として残す"
+
+# 見回り・配布の仕組み自身の失敗
+SELF='failure\t2026-09-21\thttps://example/self/9' mk_stub "$PUB" "$GREEN" ''
+run >/dev/null; ! first_is_ok && has "ci-standard の sweeper" && has "example/self/9" && ok "sweeper などの失敗を拾う" || ng "sweeper などの失敗を拾う"
+SELF=E500 mk_stub "$PUB" "$GREEN" ''
+run >/dev/null; ! first_is_ok && has "確認できなかった" && has "ci-standard の sweeper" && ok "sweeper などを確認できなければ OK にしない" || ng "sweeper などを確認できなければ OK にしない"
 
 # sweeper が直さないリポジトリを載せると Issue が永久に閉じない
 # （対象 0 件は別の失敗になるので、除外されない正常なリポジトリを 1 件混ぜる。スタブは全リポジトリに同じ run を返す）
 mk_stub 'ci-standard\tmain\tfalse\npub-repo\tmain\tfalse\n' "$GREEN" ''
-run >/dev/null; first_is_ok && has "1 リポジトリ" && ok "既定の除外は sweep.sh と同じ" || ng "既定の除外は sweep.sh と同じ"
+run >/dev/null; first_is_ok && has "1 リポジトリ" && ok "除外したリポジトリは見ない" || ng "除外したリポジトリは見ない"
+[ "$(sed -n 's/^EXCLUDE="\(.*\)"$/\1/p' scripts/sweep.sh)" = "$(sed -n 's/^EXCLUDE="${EXCLUDE:-\(.*\)}"$/\1/p' scripts/health-watch.sh)" ] \
+  && ok "既定の除外は sweep.sh と同じ" || ng "既定の除外は sweep.sh と同じ"
 
 # 例外リスト（.github/audit-allowlist）の期限が 14 日以内に迫ったら知らせる。期限の日に突然 CI が落ちるのを防ぐ
 # 本体と同じ UTC の日付で作る（JST の午前 0〜9 時に回すと 1 日ずれるため）

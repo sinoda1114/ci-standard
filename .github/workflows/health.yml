@@ -71,3 +71,23 @@ jobs:
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file report.md
             echo "created"
           fi
+
+      # 見回りが落ちると上の Issue は古い内容のまま残り、止まっていることに気付けない
+      - name: 見回り自体の失敗を Issue にする（直ったら閉じる）
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="[health] 毎朝の見回りが失敗しています"
+          NUM=$(TITLE="$TITLE" gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 --json number,title \
+                  -q '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ "$JOB_STATUS" = success ]; then
+            if [ -n "$NUM" ]; then gh issue close "$NUM" --repo "$GITHUB_REPOSITORY" --comment "見回りが成功したため自動クローズします: ${RUN_URL}"; fi
+          elif [ -z "$NUM" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --body "見回りが途中で止まり、CI と脆弱性の状況を確認できていません。ADMIN_TOKEN の期限と権限を確かめてください: ${RUN_URL}"
+          fi

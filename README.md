@@ -142,6 +142,7 @@ Reusable Workflow）が Bot のレビュー投稿をきっかけに起動し、�
 `.github/workflows/health.yml` が毎朝 07:30 JST に全リポジトリを読み、
 **既定ブランチの最新 CI が赤のまま**のものと **critical / high の未解決アラート**を
 1 本の Issue にまとめる（全部緑になれば自動クローズ）。何も変更しない（読むだけ）。
+ci-standard 自身の sweeper・leak-metrics・self-test の失敗も同じ Issue に載せる。見回り自体が落ちたときは、別の Issue を立てる。
 
 作った理由: CI は push が無いと走らない。休眠リポジトリでは依存だけが古くなり、
 たまに sweeper の配布 push で CI が走って赤くなっても、誰も見ないまま残る。
