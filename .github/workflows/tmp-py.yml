@@ -1,8 +1,0 @@
-name: tmp-py
-on:
-  pull_request:
-permissions:
-  contents: read
-jobs:
-  py:
-    uses: ./.github/workflows/python-ci.yml
