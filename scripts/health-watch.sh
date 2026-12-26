@@ -138,7 +138,9 @@ EOF
 if [ -z "$ONLY" ]; then
   for WF in $SELF_WORKFLOWS; do
     LABEL="[ci-standard の ${WF%.yml}](https://github.com/${OWNER}/ci-standard/actions/workflows/${WF})"
-    if RUN=$(gh api "/repos/${OWNER}/ci-standard/actions/workflows/${WF}/runs?branch=main&status=completed&per_page=1" \
+    # self-test は PR でも走り、フォークの main から出た PR も branch=main に当たる
+    EVENT=""; [ "$WF" = self-test.yml ] && EVENT="&event=push"
+    if RUN=$(gh api "/repos/${OWNER}/ci-standard/actions/workflows/${WF}/runs?branch=main&status=completed${EVENT}&per_page=1" \
           -q '.workflow_runs[0] // empty | "\(.conclusion)\t\(.created_at[:10])\t\(.html_url)"' 2>"$ERR"); then
       IFS=$'\t' read -r CONC WHEN URL <<<"$RUN"
       if [ -z "$RUN" ]; then note_unknown "$LABEL" "最新の結論" "完了した実行なし"

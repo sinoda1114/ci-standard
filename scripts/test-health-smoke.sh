@@ -29,6 +29,8 @@ case "\$A" in
   *"/branches/"*)        echo HEADSHA; exit 0;;
   *"/actions/workflows/ci.yml/runs"*)
     case "$2" in E*) err "$2";; esac; printf '%b\n' "$2"; exit 0;;
+  *"/ci-standard/actions/workflows/self-test.yml/runs?branch=main&status=completed&per_page"*)
+    printf 'failure\t2026-09-22\thttps://example/fork-pr\n'; exit 0;;   # push に絞らないとフォークの PR が混ざる
   *"/ci-standard/actions/workflows/"*)
     case "${SELF:-}" in E*) err "${SELF:-}";; esac; printf '%b\n' "${SELF:-success\t2026-09-22\thttps://example/self}"; exit 0;;
   *"/dependabot/alerts"*)

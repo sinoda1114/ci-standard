@@ -42,7 +42,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.ADMIN_TOKEN }}
-        run: bash scripts/health-watch.sh > report.md
+        run: |
+          bash scripts/health-watch.sh > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"   # 問題が無い日は Issue に載らないので、実行の画面にも出す
 
       - name: 問題があれば Issue を起票・更新
         shell: bash
