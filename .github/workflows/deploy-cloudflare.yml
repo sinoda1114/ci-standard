@@ -20,7 +20,7 @@ on:
         description: "Node.js のバージョン"
         type: string
         required: false
-        default: "20"
+        default: "22"
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: true

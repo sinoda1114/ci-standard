@@ -92,6 +92,7 @@ scripts/sweep.sh                     # ローカルから全リポジトリ見�
    文書（直下・`docs/`・`notes/` の `.md`）と `.claude/` だけを変えた PR では e2e を省く。main への push と、それ以外のファイルが 1 つでも混ざる PR では省かない
 3. **カバレッジ閾値は各リポジトリ側**: vitest.config.ts の `coverage.thresholds` に置く（ラチェット方式: 実測の少し下に設定し退行だけ止める。向上したら引き上げる）
 4. **CI用の非シークレット環境変数は `.github/ci.env`**: KEY=VALUE 形式でリポジトリにコミットする（例: Better Auth のCI専用ダミー値）。シークレットが要るリポだけ `secrets:` で明示マップ（optional。未設定なら空）
+   Node の版は、呼び出し側の `with: node-version` → `.nvmrc` / `.node-version` → `package.json` の `engines.node`（`24.x` のように 1 つのメジャー版に決まる書き方だけ）→ 22 の順で決まる。`>=20` のような範囲には従わない
 5. **参照は `@main`**: ソロ運用のため即時反映を優先。**その裏返しとして、このリポジトリの
    main への変更は全リポジトリのCIに即時波及する**（壊れる変更も同様）。したがって
    **ワークフローの変更は main 直 push ではなく必ずPR経由**にし、マージ前に実リポジトリで
