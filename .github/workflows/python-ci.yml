@@ -87,7 +87,7 @@ jobs:
       - name: CI用環境変数を読み込み (.github/ci.env)
         run: |
           if [ -f .github/ci.env ]; then
-            grep -v '^\s*#' .github/ci.env >> "$GITHUB_ENV"
+            sed '/^\s*#/d' .github/ci.env >> "$GITHUB_ENV"
           fi
 
       - name: 実行対象を判定
@@ -99,7 +99,7 @@ jobs:
           else
             echo "HAS_RUFF=false" >> "$GITHUB_ENV"
           fi
-          if [ -d tests ] || ls test_*.py */test_*.py >/dev/null 2>&1; then
+          if [ -d tests ] || compgen -G "test_*.py" >/dev/null || compgen -G "*/test_*.py" >/dev/null; then
             echo "HAS_TESTS=true" >> "$GITHUB_ENV"
           else
             echo "HAS_TESTS=false" >> "$GITHUB_ENV"

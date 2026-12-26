@@ -177,5 +177,95 @@ class NodeVersion(TempDirTest):
             self.assertEqual(self.version(engines=v), "22")
 
 
+class CiEnv(TempDirTest):
+    STEPS = [("node-ci.yml", "build"), ("node-ci.yml", "e2e"), ("python-ci.yml", "build"),
+             ("deploy-cloudflare.yml", "deploy"), ("deploy-vercel.yml", "deploy")]
+
+    def load(self, body):
+        (self.dir / ".github").mkdir(exist_ok=True)
+        (self.dir / ".github/ci.env").write_text(body)
+        for workflow, job in self.STEPS:
+            with self.subTest(workflow=workflow, job=job):
+                rc, out, _, env = run_step(step(workflow, job, "CI用環境変数を読み込み (.github/ci.env)")["run"], self.dir)
+                self.assertEqual(rc, 0, out)
+                yield env
+
+    def test_comments_are_dropped(self):
+        for env in self.load("# A=1\n  # B=2\nC=3#x"):
+            self.assertEqual(env, {"C": "3#x"})
+
+    def test_only_comments(self):
+        for env in self.load("# まだ何も無い\n"):
+            self.assertEqual(env, {})
+
+
+class PythonTestDetection(TempDirTest):
+    def has_tests(self, path=None):
+        if path:
+            (self.dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / path).touch()
+        rc, out, _, env = run_step(step("python-ci.yml", "build", "実行対象を判定")["run"], self.dir)
+        self.assertEqual(rc, 0, out)
+        return env["HAS_TESTS"]
+
+    def test_root_file_only(self):
+        self.assertEqual(self.has_tests("test_app.py"), "true")
+
+    def test_subdirectory_only(self):
+        self.assertEqual(self.has_tests("pkg/test_app.py"), "true")
+
+    def test_tests_directory(self):
+        self.assertEqual(self.has_tests("tests/conftest.py"), "true")
+
+    def test_none(self):
+        self.assertEqual(self.has_tests("app.py"), "false")
+
+
+class Healthcheck(TempDirTest):
+    """curl と sleep を差し替え、つながらないときも 3 回試すことを見る。"""
+
+    def run_check(self, workflow, *replies):
+        bin_dir = self.dir / workflow
+        bin_dir.mkdir()
+        (bin_dir / "replies").write_text("".join(f"{r}\n" for r in replies))
+        curl = f'#!/bin/sh\nr=$(head -1 "{bin_dir}/replies"); sed -i 1d "{bin_dir}/replies"\nprintf %s "$r"\n[ "$r" != 000 ]\n'
+        for name, body in (("curl", curl), ("sleep", "#!/bin/sh\n")):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        name = "デプロイ結果の疎通確認（DEPLOY_HEALTHCHECK_URL があれば）"
+        rc, out, _, _ = run_step(step(workflow, "deploy", name)["run"], self.dir,
+                                 {"PATH": f"{bin_dir}:{os.environ['PATH']}", "DEPLOY_HEALTHCHECK_URL": "https://example.invalid"})
+        return rc, out
+
+    def test_retries_after_connection_failure(self):
+        for workflow in ("deploy-cloudflare.yml", "deploy-vercel.yml"):
+            with self.subTest(workflow=workflow):
+                self.assertEqual(self.run_check(workflow, "000", "200")[0], 0)
+
+    def test_fails_after_three_attempts(self):
+        rc, out = self.run_check("deploy-cloudflare.yml", "000", "503", "000", "200")
+        self.assertEqual(rc, 1)
+        self.assertIn("疎通確認に失敗 (000)", out)
+
+
+class E2eSecrets(TempDirTest):
+    def seen(self, **env):
+        pm = self.dir / "pm"
+        pm.write_text('#!/bin/sh\necho "pk=${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY-unset} sk=${CLERK_SECRET_KEY-unset} args=$*"\n')
+        pm.chmod(0o755)
+        s = step("node-ci.yml", "e2e", "E2E tests")
+        base = {k: "" for k in s["env"]}
+        rc, out, _, _ = run_step(s["run"], self.dir, {**base, "PM": str(pm), **env})
+        self.assertEqual(rc, 0, out)
+        return out.strip()
+
+    def test_mapped_secrets_reach_the_tests(self):
+        self.assertEqual(self.seen(MAPPED_CLERK_PUBLISHABLE_KEY="p", MAPPED_CLERK_SECRET_KEY="s"),
+                         "pk=p sk=s args=run test:e2e")
+
+    def test_ci_env_value_survives_without_secrets(self):
+        self.assertEqual(self.seen(CLERK_SECRET_KEY="dummy"), "pk=unset sk=dummy args=run test:e2e")
+
+
 if __name__ == "__main__":
     unittest.main()
