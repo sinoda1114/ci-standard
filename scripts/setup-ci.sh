@@ -43,10 +43,13 @@ echo "== $NWO: $LANG_KIND として設定します (default branch: $DEFAULT_BRA
 # 2. 呼び出し側 ci.yml を配置
 mkdir -p .github/workflows
 if [ -f .github/workflows/ci.yml ]; then
-  cp .github/workflows/ci.yml .github/ci.yml.bak
-  echo "   既存 ci.yml を .github/ci.yml.bak に退避"
+  BAK=.github/ci.yml.bak
+  [ -e "$BAK" ] && BAK=".github/ci.yml.$(date +%Y%m%d%H%M%S).bak"   # sweeper が残した元の CI を消さない
+  cp .github/workflows/ci.yml "$BAK"
+  echo "   既存 ci.yml を $BAK に退避"
 fi
-sed "s|branches: \[main\]|branches: [${DEFAULT_BRANCH}]|" "$TEMPLATES/${LANG_KIND}-caller.yml" > .github/workflows/ci.yml
+BRANCH_YAML=$(printf %s "$DEFAULT_BRANCH" | sed "s/'/''/g; s/[&|\\\\]/\\\\&/g")
+sed "s|branches: \[main\]|branches: ['${BRANCH_YAML}']|" "$TEMPLATES/${LANG_KIND}-caller.yml" > .github/workflows/ci.yml
 echo "   .github/workflows/ci.yml 配置完了（コミットは手動で）"
 
 # 3. ブランチ保護
