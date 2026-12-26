@@ -27,10 +27,10 @@ on:
   workflow_call:
     inputs:
       node-version:
-        description: "Node.js のバージョン"
+        description: "Node.js のバージョン。未指定ならリポジトリの宣言（.nvmrc / .node-version / package.json の engines.node）、無ければ 22"
         type: string
         required: false
-        default: "22"
+        default: ""
     secrets:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:
         description: "Clerk publishable key (E2E / Next.js)"
@@ -56,6 +56,7 @@ jobs:
       pm: ${{ steps.checks.outputs.pm }}
       pm-cache: ${{ steps.checks.outputs.pm-cache }}
       docs-only: ${{ steps.docs.outputs.docs-only }}
+      node-version: ${{ steps.node.outputs.node-version }}
       fallow-strict: ${{ steps.checks.outputs.fallow-strict }}
       has-react: ${{ steps.checks.outputs.has-react }}
     steps:
@@ -83,6 +84,30 @@ jobs:
           fi
           if [ "$docs_only" = true ]; then echo "::notice::変更が文書と .claude/ だけなので、E2E を省きます"; fi
           echo "docs-only=$docs_only" >> "$GITHUB_OUTPUT"
+      # engines.node は、1 つのメジャー版に決まる書き方（24.x・^24.1.0 など）だけに従う。
+      # ">=20" のような範囲は「動く版」の宣言で、従うと新しいメジャー版が出た日に CI の版が勝手に変わるため
+      - id: node
+        name: Node.js の版を決める
+        env:
+          INPUT_VERSION: ${{ inputs.node-version }}
+        run: |
+          version="$INPUT_VERSION"; from="入力 node-version"
+          if [ -z "$version" ]; then
+            for f in .nvmrc .node-version; do
+              [ -f "$f" ] || continue
+              v=$(sed 's/#.*//' "$f" | tr -d '[:space:]')
+              if [[ "$v" =~ ^v?[0-9]+(\.[0-9]+){0,2}$ || "$v" =~ ^lts/[a-z*-]+$ ]]; then version="$v"; from="$f"
+              else echo "::warning::$f の版を読めないため使いません"; fi
+              break
+            done
+          fi
+          if [ -z "$version" ] && [ -f package.json ]; then
+            version=$(node -p 'const v = String(require("./package.json").engines?.node ?? "").trim(); /^[\^~]?v?\d+(\.(x|\*|\d+)){0,2}$/.test(v) ? v : ""')
+            from="package.json の engines.node"
+          fi
+          if [ -z "$version" ]; then version=22; from="標準の既定"; fi
+          echo "Node.js $version（$from）"
+          echo "node-version=$version" >> "$GITHUB_OUTPUT"
       - id: checks
         name: リポジトリ構成とパッケージマネージャを判定
         run: |
@@ -195,7 +220,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         if: needs.detect.outputs.has-node == 'true'
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ needs.detect.outputs.node-version }}
           cache: ${{ needs.detect.outputs.pm-cache }}
           package-manager-cache: false
 
@@ -766,7 +791,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ needs.detect.outputs.node-version }}
           cache: ${{ needs.detect.outputs.pm-cache }}
           package-manager-cache: false
 

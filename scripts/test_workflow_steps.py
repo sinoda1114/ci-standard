@@ -136,5 +136,44 @@ class DocsOnly(TempDirTest):
         self.assertEqual(self.docs_only("README.md", merge=False), "false")
 
 
+class NodeVersion(TempDirTest):
+    def version(self, given="", engines=None, **files):
+        if engines is not None:
+            (self.dir / "package.json").write_text(json.dumps({"engines": {"node": engines}}))
+        for name, body in files.items():
+            (self.dir / f".{name}".replace("_", "-")).write_text(body)
+        rc, out, outputs, _ = run_step(step("node-ci.yml", "detect", "Node.js の版を決める")["run"],
+                                       self.dir, {"INPUT_VERSION": given})
+        self.assertEqual(rc, 0, out)
+        return outputs["node-version"]
+
+    def test_default(self):
+        self.assertEqual(self.version(), "22")
+        (self.dir / "package.json").write_text("{}")
+        self.assertEqual(self.version(), "22")
+
+    def test_caller_input_wins(self):
+        self.assertEqual(self.version("22", engines="24.x", nvmrc="24"), "22")
+
+    def test_version_files(self):
+        self.assertEqual(self.version(nvmrc="v24.1.0  # 本番と同じ\n", engines="20.x"), "v24.1.0")
+        self.assertEqual(self.version(nvmrc="lts/*\n"), "lts/*")
+
+    def test_node_version_file(self):
+        self.assertEqual(self.version(node_version="24\n"), "24")
+
+    def test_unreadable_version_file_is_not_used(self):
+        self.assertEqual(self.version(nvmrc="24\nfoo=bar\n"), "22")
+
+    def test_engines_with_single_major(self):
+        for v in ("24", "24.x", "^24.1.0", "~24.1", "24.*"):
+            self.assertEqual(self.version(engines=v), v)
+
+    def test_engines_range_is_not_followed(self):
+        # どれも使う側のリポジトリに実際にある書き方
+        for v in (">=20.12.0", ">=22.22.2", ">=24", "^22.22.0 || >=24.0.0", "^20.0.0 || ^22.0.0 || >=24.0.0", "*"):
+            self.assertEqual(self.version(engines=v), "22")
+
+
 if __name__ == "__main__":
     unittest.main()
