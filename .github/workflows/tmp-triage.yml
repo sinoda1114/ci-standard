@@ -1,0 +1,9 @@
+name: tmp-triage
+on:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  triage:
+    uses: ./.github/workflows/pr-triage.yml

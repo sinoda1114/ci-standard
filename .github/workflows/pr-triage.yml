@@ -10,7 +10,7 @@
 #   pull_request_review: submitted（Bot のレビュー）のたびに起動し、同じ PR の進行中ジョブは打ち切り（concurrency）。
 #   （pull_request_review_thread はトリガーとして存在しない。2026-09-21 に足して全リポジトリを
 #     startup_failure にした経緯がある。templates/pr-triage-caller.yml のコメント参照）
-#   Bot は数分ずらして届くので、ジョブ冒頭で debounce 秒だけ待ってから最後の 1 回だけ集計する。
+#   Bot は数分ずらして届くので、表を出す件数（min-threads）があるときだけ debounce 秒待ち、最後の 1 回だけ集計する。
 #
 # 前提:
 #   - secrets.TYPESAFE_API_KEY（無ければ JEV を使わず、ファイル+行の近さで束ねた表を出す）
@@ -55,11 +55,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Bot のレビューが出そろうのを待つ
-        env:
-          DEBOUNCE: ${{ inputs.debounce-seconds }}
-        run: sleep "$DEBOUNCE"
-
       - name: ci-standard の仕分けスクリプトを取得
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +62,32 @@ jobs:
           ref: main
           path: ci-standard
           persist-credentials: false
+
+      # 表を出す件数に届いていなければ待たずに進む。後から別の Bot のレビューが付けば、その投稿でまた起動して数え直す
+      - name: 待つ必要があるかを判定
+        id: precheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          MIN_THREADS: ${{ inputs.min-threads }}
+        run: |
+          S=ci-standard/scripts/pr-triage
+          wait=true
+          if "$S/fetch-threads.sh" "$REPO" "$PR" > precheck.json \
+              && n=$(python3 "$S/triage.py" --threads precheck.json --out /dev/null --count-only); then
+            echo "threads=$n（Bot 起票・未解決のみ）"
+            if [ "$n" -lt "$MIN_THREADS" ]; then wait=false; fi
+          else
+            echo "::notice::件数を数えられなかったため、従来どおり待ってから集計する"
+          fi
+          echo "wait=$wait" >> "$GITHUB_OUTPUT"
+
+      - name: Bot のレビューが出そろうのを待つ
+        if: steps.precheck.outputs.wait == 'true'
+        env:
+          DEBOUNCE: ${{ inputs.debounce-seconds }}
+        run: sleep "$DEBOUNCE"
 
       - name: スレッド取得 → 仕分け → 固定コメント投稿
         env:

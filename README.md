@@ -129,7 +129,7 @@ Actions とは別系統（GitHub App）。導入は各サービスの管理画�
 ## PR Bot コメント仕分け（pr-triage）
 
 5 体の AI レビューボットが同じ問題を別々に書く PR で、`.github/workflows/pr-triage.yml`（実体は本リポの
-Reusable Workflow）が Bot のレビュー投稿をきっかけに起動し、3 分待ってスレッドを取得、JEV（TypeSafe AI の
+Reusable Workflow）が Bot のレビュー投稿をきっかけに起動し、未解決の Bot スレッドが 4 件以上あれば 3 分待ってから取得、JEV（TypeSafe AI の
 判断専用モデル）で「同じ問題」を束ねて種別順の表を PR の固定コメントに出す。**正誤は判定しない**（人か Claude が
 グループ単位で判断）。JEV キーが無いリポジトリではファイル+行の近さで束ねる粗い表になる。
 スクリプトは `scripts/pr-triage/`（正本は `~/.claude/skills/pr-triage/scripts/`）。測定根拠は PR #95/#102 で
