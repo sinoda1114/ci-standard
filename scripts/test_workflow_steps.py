@@ -222,13 +222,16 @@ class PythonTestDetection(TempDirTest):
 
 
 class Healthcheck(TempDirTest):
-    """curl と sleep を差し替え、つながらないときも 3 回試すことを見る。"""
+    """curl と sleep を差し替え、つながらないときも 3 回試すことを見る。
+
+    返事が "!" で終わるときは、そのコードを出したうえで curl 自体が失敗する。
+    """
 
     def run_check(self, workflow, *replies):
         bin_dir = self.dir / workflow
         bin_dir.mkdir()
         (bin_dir / "replies").write_text("".join(f"{r}\n" for r in replies))
-        curl = f'#!/bin/sh\nr=$(head -1 "{bin_dir}/replies"); sed -i 1d "{bin_dir}/replies"\nprintf %s "$r"\n[ "$r" != 000 ]\n'
+        curl = f'#!/bin/sh\nr=$(head -1 "{bin_dir}/replies"); sed -i 1d "{bin_dir}/replies"\nprintf %s "${{r%!}}"\n[ "$r" = "${{r%!}}" ]\n'
         for name, body in (("curl", curl), ("sleep", "#!/bin/sh\n")):
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
@@ -240,10 +243,15 @@ class Healthcheck(TempDirTest):
     def test_retries_after_connection_failure(self):
         for workflow in ("deploy-cloudflare.yml", "deploy-vercel.yml"):
             with self.subTest(workflow=workflow):
-                self.assertEqual(self.run_check(workflow, "000", "200")[0], 0)
+                self.assertEqual(self.run_check(workflow, "000!", "200")[0], 0)
+
+    def test_redirect_to_unreachable_host_is_a_failure(self):
+        for workflow in ("deploy-cloudflare.yml", "deploy-vercel.yml"):
+            with self.subTest(workflow=workflow):
+                self.assertEqual(self.run_check(workflow, "302!", "302!", "302!")[0], 1)
 
     def test_fails_after_three_attempts(self):
-        rc, out = self.run_check("deploy-cloudflare.yml", "000", "503", "000", "200")
+        rc, out = self.run_check("deploy-cloudflare.yml", "000!", "503", "000!", "200")
         self.assertEqual(rc, 1)
         self.assertIn("疎通確認に失敗 (000)", out)
 
