@@ -4,7 +4,8 @@
 #   - パッケージマネージャ … lockfile から自動判定（npm / pnpm / yarn）。corepack で有効化
 #   - lint / typecheck / test(カバレッジ優先) / build … package.json の scripts から判定
 #   - audit … high 以上で失敗（yarn のみ best-effort）
-#   - e2e … playwright.config.* があればジョブごと実行（.github/ci-skip-e2e でオプトアウト可）
+#   - e2e … playwright.config.* があればジョブごと実行（.github/ci-skip-e2e でオプトアウト可）。
+#           文書と .claude/ だけを変えた PR では省く（lint・テスト・ビルド・audit は省かない）
 #   - quality … Fallow（未使用コード/重複/複雑度）+ React Doctor（Reactアンチパターン）。
 #               既定 report-only/advisory、.github/fallow-strict を置くと両方が強制モードになる
 #   - workflow-lint … 呼び出し側のワークフローを jactionlint で検査。correctness の違反で ci / build を落とす
@@ -54,10 +55,34 @@ jobs:
       has-e2e: ${{ steps.checks.outputs.has-e2e }}
       pm: ${{ steps.checks.outputs.pm }}
       pm-cache: ${{ steps.checks.outputs.pm-cache }}
+      docs-only: ${{ steps.docs.outputs.docs-only }}
       fallow-strict: ${{ steps.checks.outputs.fallow-strict }}
       has-react: ${{ steps.checks.outputs.has-react }}
     steps:
+      # PR では base と PR を合成したコミットが checkout される。base との差分を取るため、その親まで取る
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # 文書だけかどうかを確かめられないときは false（E2E を省かない）。
+      # lint・テスト・ビルドは文書を読むリポジトリがあるので、文書だけでも省かない
+      - id: docs
+        name: 文書だけを変えた PR かを判定
+        run: |
+          docs_only=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null \
+              && git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed" && [ -s "$RUNNER_TEMP/changed" ]; then
+            docs_only=true
+            while IFS= read -r -d '' f; do
+              case "$f" in
+                .claude/*|docs/*.md|notes/*.md) ;;
+                */*) docs_only=false ;;
+                *.md) ;;
+                *) docs_only=false ;;
+              esac
+            done < "$RUNNER_TEMP/changed"
+          fi
+          if [ "$docs_only" = true ]; then echo "::notice::変更が文書と .claude/ だけなので、E2E を省きます"; fi
+          echo "docs-only=$docs_only" >> "$GITHUB_OUTPUT"
       - id: checks
         name: リポジトリ構成とパッケージマネージャを判定
         run: |
@@ -727,7 +752,7 @@ jobs:
 
   e2e:
     needs: detect
-    if: needs.detect.outputs.has-node == 'true' && needs.detect.outputs.has-e2e == 'true'
+    if: needs.detect.outputs.has-node == 'true' && needs.detect.outputs.has-e2e == 'true' && needs.detect.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

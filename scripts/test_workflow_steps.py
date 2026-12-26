@@ -27,6 +27,7 @@ def run_step(script, cwd, env=None):
         files = {k: Path(tmp, k) for k in ("GITHUB_OUTPUT", "GITHUB_ENV")}
         for f in files.values():
             f.touch()
+        files["RUNNER_TEMP"] = Path(tmp)
         proc = subprocess.run(["bash", "-e", "-c", script], cwd=cwd, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               env={**os.environ, **{k: str(v) for k, v in files.items()}, **(env or {})})
@@ -74,6 +75,65 @@ class PrTriageWait(TempDirTest):
     def test_wait_step_follows_precheck(self):
         self.assertEqual(step("pr-triage.yml", "triage", "Bot のレビューが出そろうのを待つ")["if"],
                          "steps.precheck.outputs.wait == 'true'")
+
+
+class DocsOnly(TempDirTest):
+    def git(self, *args):
+        subprocess.run(["git", "-c", "merge.directoryRenames=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                       cwd=self.dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def write(self, *paths):
+        for p in paths:
+            (self.dir / p).parent.mkdir(parents=True, exist_ok=True)
+            with (self.dir / p).open("a") as f:
+                f.write(f"{p}\n" * 5)
+
+    def docs_only(self, *changed, event="pull_request", merge=True, prepare=None):
+        """base から PR を分け、base と合成したコミット（actions/checkout が PR で取るもの）で判定する。"""
+        self.git("init", "-q", "-b", "main")
+        self.write("src/app.ts", "docs/old.md")
+        self.git("add", "-A"); self.git("commit", "-qm", "base")
+        self.git("checkout", "-qb", "pr")
+        self.write(*changed)
+        if prepare:
+            prepare()
+        self.git("add", "-A"); self.git("commit", "-qm", "pr", "--allow-empty")
+        if merge:
+            self.git("checkout", "-q", "main")
+            self.write("src/other.ts")  # PR の後に main が進んでも、PR の変更だけを見る
+            self.git("add", "-A"); self.git("commit", "-qm", "main moved")
+            self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        rc, out, outputs, _ = run_step(step("node-ci.yml", "detect", "文書だけを変えた PR かを判定")["run"],
+                                       self.dir, {"GITHUB_EVENT_NAME": event})
+        self.assertEqual(rc, 0, out)
+        return outputs["docs-only"]
+
+    def test_docs_and_claude_settings(self):
+        self.assertEqual(self.docs_only("README.md", "docs/設計/a b.md", "notes/x.md", ".claude/skills/s/run.sh"), "true")
+
+    def test_code_mixed_in(self):
+        self.assertEqual(self.docs_only("README.md", "src/app.ts"), "false")
+
+    def test_markdown_used_as_content(self):
+        self.assertEqual(self.docs_only("content/post.md"), "false")
+
+    def test_non_markdown_under_docs(self):
+        self.assertEqual(self.docs_only("docs/site.html"), "false")
+
+    def test_workflow_change(self):
+        self.assertEqual(self.docs_only(".github/workflows/ci.yml"), "false")
+
+    def test_code_renamed_to_doc(self):
+        self.assertEqual(self.docs_only(prepare=lambda: self.git("mv", "src/app.ts", "docs/app.md")), "false")
+
+    def test_no_change(self):
+        self.assertEqual(self.docs_only(), "false")
+
+    def test_push(self):
+        self.assertEqual(self.docs_only("README.md", event="push"), "false")
+
+    def test_checkout_is_not_a_merge_commit(self):
+        self.assertEqual(self.docs_only("README.md", merge=False), "false")
 
 
 if __name__ == "__main__":

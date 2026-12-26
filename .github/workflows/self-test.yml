@@ -10,6 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  # 呼び出し側と同じ権限（contents: read）で起動できることを確かめる。呼び出し側より広い権限を要求するなど、
+  # ジョブが 1 つも起動しない誤りは、ステップだけを動かすテストでは見つからない
+  node-ci:
+    uses: ./.github/workflows/node-ci.yml
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
