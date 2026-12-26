@@ -88,7 +88,8 @@ scripts/sweep.sh                     # ローカルから全リポジトリ見�
 ## 設計方針
 
 1. **自動判定・グレースフルデグレード**: リポジトリに存在する構成（lint script、playwright.config、tests/ 等）だけ実行。無いステップは黙って skip。PoC リポジトリに入れてもCIは壊れない
-2. **必須チェック名は固定**: `ci / build`（Node は加えて `ci / e2e`）。e2e はジョブごと skip されても必須チェックを満たす（GitHub の仕様）
+2. **必須チェック名は固定**: `ci / build`（Node は加えて `ci / e2e`）。e2e はジョブごと skip されても必須チェックを満たす（GitHub の仕様）。
+   文書（直下・`docs/`・`notes/` の `.md`）と `.claude/` だけを変えた PR では e2e を省く。main への push と、それ以外のファイルが 1 つでも混ざる PR では省かない
 3. **カバレッジ閾値は各リポジトリ側**: vitest.config.ts の `coverage.thresholds` に置く（ラチェット方式: 実測の少し下に設定し退行だけ止める。向上したら引き上げる）
 4. **CI用の非シークレット環境変数は `.github/ci.env`**: KEY=VALUE 形式でリポジトリにコミットする（例: Better Auth のCI専用ダミー値）。シークレットが要るリポだけ `secrets:` で明示マップ（optional。未設定なら空）
 5. **参照は `@main`**: ソロ運用のため即時反映を優先。**その裏返しとして、このリポジトリの
