@@ -123,7 +123,7 @@ scripts/sweep.sh                     # ローカルから全リポジトリ見�
 ## AIレビューボット（Codex / Copilot / Socket ほか）
 
 Actions とは別系統（GitHub App）。導入は各サービスの管理画面でリポジトリを追加する。
-どのボットが実際に動いているか（Amazon Q は 2027-01-30 終了で後継なし、Devin・Cursor は停止中）は
+どのボットが実際に動いているかは
 [docs/AI-REVIEW-BOTS.md](docs/AI-REVIEW-BOTS.md) にまとめている。
 指摘の裁定ポリシーは各リポジトリの CLAUDE.md を参照
 （鵜呑みにせず一次情報で裁定 / 見送り理由をスレッドに返信して resolve / ボットのチェックは必須化しない）。
@@ -166,8 +166,8 @@ ci-standard 自身の sweeper・leak-metrics・self-test の失敗も同じ Issu
   注意: `secrets: inherit` は呼び出し側の**全** secrets を呼び出し先へ渡す（`workflow_call`
   で宣言した名前に限られない）。呼び出し先（このリポジトリの標準CI）は宣言した名前しか
   参照しないコードになっているが、保証はコード側にあり GitHub 側にはない。
-  **各リポジトリを触る機会に PR で除去して収束させる**（`setup-ci.sh` / `rollout-all.sh`
-  も inherit を出さないよう修正済み）。
+  **各リポジトリを触る機会に PR で除去して収束させる**（`setup-ci.sh`
+  も inherit を出さない）。
 
 ## audit の例外リスト（修正版がまだ無い脆弱性）
 

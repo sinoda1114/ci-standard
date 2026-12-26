@@ -7,7 +7,7 @@
 #   - pip-audit … 依存定義があれば実行（既知脆弱性の検出）
 #
 # リポジトリ固有のCI用環境変数（非シークレット）は .github/ci.env に置く。
-# シークレットは呼び出し側の `secrets: inherit` で届く。
+# シークレットは使わない（`secrets: inherit` は付けない）。
 #
 # ブランチ保護の必須チェックは「ci / build」を指定する想定。
 
@@ -26,18 +26,8 @@ permissions:
   contents: read
 
 jobs:
-  # ワークフローの検査（jactionlint）。第三者のバイナリなので、build と別の専用のジョブで動かす。
-  # 得られるのは「.git/config にトークンを残さない」「secrets を渡さない」「install・ビルドと同じジョブで動かない」まで。
-  # 同じ実行のランタイムトークン（キャッシュへの書き込みなど）からは切り離せないので、配布物そのものの正当性は
-  # 版とチェックサムの固定と、self-test の artifact attestation の照合で担保する。
-  # 合否は build の最後のステップがこのジョブの結果を見て決めるので、必須チェック ci / build で止まる。
-  #   - 判定: correctness（構文・式・needs などの誤り）だけで落とす。読めない式が 1 つあるとワークフローごと起動しないため
-  #   - 助言: 既定プロファイル（SHA 固定・permissions などのセキュリティ・運用ルール）は警告の注釈を出すだけで落とさない
-  #   - shellcheck・pyflakes は使わない（目的はワークフローの文法と式）。GitHub への問い合わせもしない
-  # correctness には jactionlint が同梱するデータで判定する規則（unknown-runner-label・unknown-action-input など）がある。
-  # 新しいランナーや action の入力に追いついておらず誤って落ちたときは、呼び出し側で抑止できる（README の「ワークフローの検査」）。
-  # 版とチェックサムは self-test.yml・node-ci.yml と揃える（scripts/check-jactionlint-pins.sh が見る）。
-  # 版を上げる手順は self-test.yml のコメントを参照。
+  # ワークフローの検査（jactionlint）。考え方と判定の範囲は node-ci.yml の同じジョブのコメントを参照。
+  # ステップの中身・版・チェックサムは node-ci.yml と同じにする（self-test が見る）。
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
