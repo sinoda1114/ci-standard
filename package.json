@@ -1,0 +1,1 @@
+{"name":"fx","private":true,"scripts":{"lint":"node -v","test":"node -e \"console.log('unit',process.version)\"","build":"node -v","test:e2e":"playwright test"},"devDependencies":{"@playwright/test":"1.56.0"}}
