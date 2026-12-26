@@ -9,6 +9,10 @@
 #   3. 例外リスト（.github/audit-allowlist）に、期限が 14 日以内（または期限切れ）の行がある
 #      （期限の日に突然 CI が落ちるのを防ぐ。修正版が出たか確かめて行を消すか、理由を確かめて期限を延ばす）
 #   4. 上の 3 つを確認できなかった（権限不足・レート制限・障害）。見えていないことを「問題なし」と言わない
+#   5. ci-standard 自身の sweeper・leak-metrics・self-test の最新の結論が赤（各リポジトリの見回りには載らないため）
+#
+# 今の main を検証した ci.yml の結果が無いリポジトリ（PR でしか走らない等）は、問題には数えずに名前だけ載せる。
+# 赤と数えると、古い失敗で Issue が永久に閉じない
 #
 # 出力は public リポジトリ ci-standard の Issue に載る。private リポジトリは名前と件数だけにし、
 # パッケージ名とリンクは出さない（どの private リポジトリに何の脆弱性があるかを公開しないため）。
@@ -21,8 +25,9 @@ set -uo pipefail
 
 OWNER="${OWNER:-sinoda1114}"
 # sweep.sh と同じ除外。sweeper が直さないリポジトリを載せると Issue が永久に閉じない
-EXCLUDE="${EXCLUDE:-ci-standard teamdev-2023-apr-team1 desktop-tutorial flue-test2}"
+EXCLUDE="${EXCLUDE:-ci-standard teamdev-2023-apr-team1 desktop-tutorial flue-test2 ai-review-ledger ai-review-benchmark-v2}"
 ONLY="${ONLY:-}"   # 動作確認用: スペース区切りでリポジトリ名を指定すると、それだけを見る
+SELF_WORKFLOWS="sweeper.yml leak-metrics.yml self-test.yml"   # monitor は落ちたサイトの Issue を自分で立てる
 TODAY=$(TZ=Asia/Tokyo date +%Y-%m-%d)
 TODAY_UTC=$(date -u +%Y-%m-%d)   # 例外リストの期限は CI（audit-gate.py）と同じ UTC の日付で数える
 ERR=$(mktemp); trap 'rm -f "$ERR"' EXIT
@@ -33,7 +38,7 @@ LIST=$(gh api --paginate "/user/repos?per_page=100&affiliation=owner" \
        | \"\(.name)\t\(.default_branch)\t\(.private)\"" 2>/dev/null) || {
   echo "リポジトリ一覧の取得に失敗しました" >&2; exit 1; }
 
-red=""; vuln=""; soon=""; unknown=""; n_red=0; n_vuln=0; n_soon=0; n_unknown=0; n_total=0
+red=""; vuln=""; soon=""; unknown=""; stale=""; n_stale=0; n_red=0; n_vuln=0; n_soon=0; n_unknown=0; n_total=0
 SOON_DAYS="${SOON_DAYS:-14}"
 
 # 例外リストの本文から、期限が SOON_DAYS 日以内の行を "GHSA<TAB>期限<TAB>残り日数" で出す。
@@ -57,7 +62,7 @@ for line in re.split(r"\r\n|\r|\n", text):
 ' "$TODAY_UTC" "$SOON_DAYS"; }
 
 # 直前の gh api の失敗を分類する。404 は「対象が無い」、それ以外は「確認できなかった」
-http_code() { grep -oE 'HTTP [0-9]+' "$ERR" | tail -1; }
+http_code() { grep -oE 'HTTP [0-9]+' "$ERR" | tail -1 | grep . || echo "応答なし"; }
 note_unknown() { # note_unknown <表示名> <何を> [応答欄。省略時は直前の gh api の HTTP コード]
   unknown="${unknown}| ${1} | ${2} | ${3:-$(http_code)} |"$'\n'; n_unknown=$((n_unknown + 1)); }
 
@@ -86,6 +91,8 @@ while IFS=$'\t' read -r NAME BRANCH PRIVATE; do
           red="${red}| ${LABEL} | ${CONC} | ${WHEN} | ${LINK} |"$'\n'
           n_red=$((n_red + 1));;
       esac
+    else
+      stale="${stale}${stale:+、}${LABEL}"; n_stale=$((n_stale + 1))
     fi
   elif ! grep -q 'HTTP 404' "$ERR"; then   # 404 は ci.yml が無い（標準CI 未導入）
     note_unknown "$LABEL" "CI の結論"
@@ -128,6 +135,27 @@ done <<EOF
 $LIST
 EOF
 
+if [ -z "$ONLY" ]; then
+  for WF in $SELF_WORKFLOWS; do
+    LABEL="[ci-standard の ${WF%.yml}](https://github.com/${OWNER}/ci-standard/actions/workflows/${WF})"
+    # self-test は PR でも走り、フォークの main から出た PR も branch=main に当たる
+    EVENT=""; [ "$WF" = self-test.yml ] && EVENT="&event=push"
+    if RUN=$(gh api "/repos/${OWNER}/ci-standard/actions/workflows/${WF}/runs?branch=main&status=completed${EVENT}&per_page=1" \
+          -q '.workflow_runs[0] // empty | "\(.conclusion)\t\(.created_at[:10])\t\(.html_url)"' 2>"$ERR"); then
+      IFS=$'\t' read -r CONC WHEN URL <<<"$RUN"
+      if [ -z "$RUN" ]; then note_unknown "$LABEL" "最新の結論" "完了した実行なし"
+      elif [ "$CONC" != success ]; then
+        red="${red}| ${LABEL} | ${CONC} | ${WHEN} | [run](${URL}) |"$'\n'; n_red=$((n_red + 1))
+      fi
+    else
+      note_unknown "$LABEL" "最新の結論"
+    fi
+  done
+fi
+
+STALE_NOTE=""
+[ "$n_stale" -gt 0 ] && STALE_NOTE="今の main を検証した CI の結果が無いリポジトリ: ${n_stale} 件（問題には数えていません）: ${stale}"
+
 # 1 件も見ていないのに OK を出すと、health.yml が既存 Issue を閉じてしまう。
 # 一覧の取得は成功しても、PAT の対象リポジトリが絞られると 0 件になる
 if [ "$n_total" = 0 ]; then
@@ -139,6 +167,7 @@ if [ "$n_red" = 0 ] && [ "$n_vuln" = 0 ] && [ "$n_soon" = 0 ] && [ "$n_unknown" 
   echo "OK"
   echo
   echo "${n_total} リポジトリを確認し、赤い CI と critical/high の脆弱性はありませんでした（${TODAY}）。"
+  [ -n "$STALE_NOTE" ] && printf '\n%s\n' "$STALE_NOTE"
   exit 0
 fi
 
@@ -191,5 +220,6 @@ if [ "$n_unknown" -gt 0 ]; then
   echo
 fi
 
+[ -n "$STALE_NOTE" ] && printf '%s\n\n' "$STALE_NOTE"
 echo "---"
 echo "<sub>ci-standard/health · 毎朝 07:30 JST に自動更新。全部緑になれば自動でクローズされます。</sub>"
