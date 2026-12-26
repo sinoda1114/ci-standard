@@ -96,9 +96,8 @@ jobs:
             for f in .nvmrc .node-version; do
               [ -f "$f" ] || continue
               v=$(sed 's/#.*//' "$f" | tr -d '[:space:]')
-              if [[ "$v" =~ ^v?[0-9]+(\.[0-9]+){0,2}$ || "$v" =~ ^lts/[a-z*-]+$ ]]; then version="$v"; from="$f"
+              if [[ "$v" =~ ^v?[0-9]+(\.[0-9]+){0,2}$ || "$v" =~ ^lts/[a-z*-]+$ ]]; then version="$v"; from="$f"; break
               else echo "::warning::$f の版を読めないため使いません"; fi
-              break
             done
           fi
           if [ -z "$version" ] && [ -f package.json ]; then

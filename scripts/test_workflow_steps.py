@@ -164,6 +164,7 @@ class NodeVersion(TempDirTest):
 
     def test_unreadable_version_file_is_not_used(self):
         self.assertEqual(self.version(nvmrc="24\nfoo=bar\n"), "22")
+        self.assertEqual(self.version(nvmrc="node\n", node_version="24\n"), "24")
 
     def test_engines_with_single_major(self):
         for v in ("24", "24.x", "^24.1.0", "~24.1", "24.*"):
